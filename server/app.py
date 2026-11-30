@@ -23,7 +23,8 @@ VOICE_DIR = Path(__file__).resolve().parents[1] / "voice_recognized"
 sys.path.insert(0, str(VOICE_DIR))
 
 from nav_server import (  # noqa: E402
-    DEFAULT_REROUTE_M,
+    DEFAULT_LANGUAGE,
+    DEFAULT_OFF_ROUTE_M,
     Navigator,
     extract_destination,
     get_api_key,
@@ -41,6 +42,8 @@ class Location(BaseModel):
     lat: float
     # ESP32 用 "lng" 或 "lon" 都可以
     lng: float = Field(validation_alias=AliasChoices("lng", "lon"))
+    # GPS 精度（米），可以不给
+    acc: float | None = None
 
 
 class DestinationText(BaseModel):
@@ -50,10 +53,18 @@ class DestinationText(BaseModel):
 class CloudState:
     """云端保存的状态：最新 GPS、当前目的地和路线（只支持一台设备）。"""
 
-    def __init__(self, api_key, reroute_m=DEFAULT_REROUTE_M, asr_device="auto"):
+    def __init__(
+        self,
+        api_key,
+        off_route_m=DEFAULT_OFF_ROUTE_M,
+        language=DEFAULT_LANGUAGE,
+        asr_device="auto",
+    ):
         self.api_key = api_key
-        self.reroute_m = reroute_m
+        self.off_route_m = off_route_m
+        self.language = language
         self.asr_device = asr_device
+        self.accuracy = None
         self._lock = threading.Lock()
         self._asr_lock = threading.Lock()
         self._asr_model = None
@@ -90,24 +101,30 @@ class CloudState:
             raise ValueError("没有识别出目的地，请再说一次")
         with self._lock:
             self.navigator = Navigator(
-                asr, query, self.api_key, reroute_m=self.reroute_m, timing=timing
+                asr,
+                query,
+                self.api_key,
+                off_route_m=self.off_route_m,
+                language=self.language,
+                timing=timing,
             )
             print(f"[cloud] 新目的地：{query}")
             self.dest_announced = False
             self.last_result = self._placeholder("waiting_for_gps")
             if self.location is not None:
-                self.last_result = self.navigator.update(self.location)
+                self.last_result = self.navigator.update(self.location, self.accuracy)
             return self.last_result
 
-    def update_location(self, origin):
-        """保存 ESP32 上传的 GPS；有目的地时返回路线。"""
+    def update_location(self, origin, accuracy=None):
+        """保存上传的 GPS（accuracy 是精度，米）；有目的地时返回路线。"""
         with self._lock:
             self.location = origin
+            self.accuracy = accuracy
             self.location_time = time.time()
             if self.navigator is None:
                 self.last_result = self._placeholder("no_destination")
             else:
-                self.last_result = self.navigator.update(origin)
+                self.last_result = self.navigator.update(origin, accuracy)
             return self.last_result
 
     def latest(self):
@@ -188,7 +205,7 @@ def create_app(state, token=None):
             origin = parse_latlng(loc.lat, loc.lng)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
-        return call_google(state.update_location, origin)
+        return call_google(state.update_location, origin, loc.acc)
 
     @app.post("/api/destination", dependencies=auth)
     def set_destination(body: DestinationText):
@@ -249,7 +266,10 @@ def create_app(state, token=None):
                 origin = parse_latlng(msg.get("lat"), msg.get("lng", msg.get("lon")))
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from None
-            result = call_google(state.update_location, origin)
+            accuracy = msg.get("acc")
+            if not isinstance(accuracy, (int, float)) or accuracy <= 0:
+                accuracy = None
+            result = call_google(state.update_location, origin, accuracy)
             to_device = []
             # 目的地是在没有 GPS 时设置的：第一次有结果时告诉 ESP32 找到的地点
             if state.navigator is not None and not state.dest_announced:
@@ -285,16 +305,26 @@ def main():
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000, help="端口，默认 8000（AutoDL 用 6006）")
     parser.add_argument(
-        "--reroute-m",
+        "--off-route-m",
         type=float,
-        default=DEFAULT_REROUTE_M,
-        help=f"移动超过多少米才重新请求路线，默认 {DEFAULT_REROUTE_M:g}",
+        default=DEFAULT_OFF_ROUTE_M,
+        help=f"离路线超过多少米算偏离并重新规划，默认 {DEFAULT_OFF_ROUTE_M:g}",
+    )
+    parser.add_argument(
+        "--language",
+        default=DEFAULT_LANGUAGE,
+        help=f"导航文字的语言，默认 {DEFAULT_LANGUAGE}（英文用 en-US）",
     )
     args = parser.parse_args()
     if args.text and args.audio:
         parser.error("--text 和 --audio 只能选一个")
 
-    state = CloudState(get_api_key(), reroute_m=args.reroute_m, asr_device=args.device)
+    state = CloudState(
+        get_api_key(),
+        off_route_m=args.off_route_m,
+        language=args.language,
+        asr_device=args.device,
+    )
     try:
         if args.text:
             state.set_destination({"text": args.text, "source": "text_input"})

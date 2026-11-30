@@ -26,7 +26,7 @@ struct ContentView: View {
                 } header: {
                     Text("位置")
                 } footer: {
-                    Text("和 Apple 地图一样用 iPhone 自己的定位，锁屏后也继续。在模拟器里，位置来自 Xcode / 模拟器的“位置”设置。")
+                    Text("真 iPhone：只用真实 GPS（和 Apple 地图一样，锁屏后也继续）。模拟器：用模拟器的位置，在 Features > Location 设置，或运行 app/simulate_walk.sh。")
                 }
 
                 Section {

@@ -97,7 +97,7 @@ final class Bridge: ObservableObject {
             "lat": (fix.coordinate.latitude * 1e6).rounded() / 1e6,
             "lng": (fix.coordinate.longitude * 1e6).rounded() / 1e6,
             "acc": Int(fix.horizontalAccuracy.rounded()),
-            "src": "phone",
+            "src": LocationProvider.isSimulator ? "simulator" : "phone",
         ]
         handleGPS(message, line: DeviceMessage.encode(message).dropLast())
     }
@@ -255,6 +255,9 @@ final class Bridge: ObservableObject {
                 let next = reply["next"] as? String ?? ""
                 let meters = reply["in_m"] as? Int ?? 0
                 instruction = "\(now)；\(meters) 米后：\(next)"
+                // Google 的提示，例如 "走楼梯"
+                if let note = reply["note"] as? String { instruction += "\n现在：\(note)" }
+                if let nextNote = reply["next_note"] as? String { instruction += "\n下一步：\(nextNote)" }
             case "arrived":
                 instruction = "已到达 \(reply["name"] as? String ?? "")"
             default:

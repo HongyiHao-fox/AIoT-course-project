@@ -8,6 +8,11 @@
 	<string>连接局域网里的导航服务器（测试用）。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用你的位置规划步行路线，并在走路时给出导航指令。</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>Navigation</key>
+		<string>步行导航需要精确位置，才能知道你什么时候该转弯。</string>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>

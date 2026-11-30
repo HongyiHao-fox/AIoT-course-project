@@ -46,25 +46,44 @@ def nav_message(result):
     if not steps:
         return {"t": "nav", "status": "route_not_found"}
 
-    first = steps[0]
-    end = first.get("end") or {}
-    if "latitude" in end and "longitude" in end:
-        # 路线可能是几十米前算的，用当前位置到这一段终点的距离更准
-        in_m = haversine_m(origin, (end["latitude"], end["longitude"]))
+    # progress 由 Navigator 算出：现在走到第几步、沿路线到下一个转弯还有多少米
+    progress = result.get("progress") or {}
+    index = min(max(int(progress.get("step", 0)), 0), len(steps) - 1)
+    current = steps[index]
+    if "to_next_m" in progress:
+        in_m = progress["to_next_m"]
     else:
-        in_m = first.get("distance_m", 0)
+        end = current.get("end") or {}
+        if "latitude" in end and "longitude" in end:
+            in_m = haversine_m(origin, (end["latitude"], end["longitude"]))
+        else:
+            in_m = current.get("distance_m", 0)
 
     message = {
         "t": "nav",
         "status": "ok",
-        "now": short(first.get("instruction")),
+        "now": short(current.get("instruction")),
         "in_m": round(in_m),
-        "left_m": result["route"].get("distance_m", 0),
+        "left_m": round(progress.get("left_m", result["route"].get("distance_m", 0))),
     }
-    if len(steps) > 1:
-        message["maneuver"] = steps[1].get("maneuver") or "STRAIGHT"
-        message["next"] = short(steps[1].get("instruction"))
+    # Google 的提示，例如 "Take the stairs"（走楼梯），对视障用户很重要
+    note = notes_text(current)
+    if note:
+        message["note"] = note
+    if index + 1 < len(steps):
+        following = steps[index + 1]
+        message["maneuver"] = following.get("maneuver") or "STRAIGHT"
+        message["next"] = short(following.get("instruction"))
+        next_note = notes_text(following)
+        if next_note:
+            message["next_note"] = next_note
     else:
         message["maneuver"] = "ARRIVE"
         message["next"] = short(destination["name"])
     return message
+
+
+def notes_text(step):
+    """一步里 Google 给的附加提示，合成一句"""
+    notes = [note.strip() for note in step.get("notes") or [] if note and note.strip()]
+    return short("; ".join(notes)) if notes else None

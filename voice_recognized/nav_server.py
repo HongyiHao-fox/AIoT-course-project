@@ -16,12 +16,17 @@ import requests
 SRC_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SRC_DIR))
 
+from route_progress import RouteTracker, decode_polyline  # noqa: E402
+
 DEFAULT_AUDIO = SRC_DIR / "test.m4a"
 
 SEARCH_RADIUS_M = 2000.0
-# ESP32 离上次算路线的位置超过这个距离（米）才重新请求路线。
-# Routes API 按次计费，ESP32 每次轮询都请求会很贵，而且路线基本不变。
-DEFAULT_REROUTE_M = 30.0
+# 离路线超过这个距离（米）算偏离；GPS 精度差时会自动放宽（精度的 1.5 倍）
+DEFAULT_OFF_ROUTE_M = 25.0
+# 连续几次偏离才重新规划路线，避免 GPS 跳一下就花钱请求 Google
+OFF_ROUTE_READINGS = 2
+# 导航文字、地点名称的语言：zh-CN 中文，en-US 英文
+DEFAULT_LANGUAGE = "zh-CN"
 
 PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
 ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
@@ -105,7 +110,7 @@ def extract_destination(text):
     return destination or original_text
 
 
-def search_place(query, origin, api_key):
+def search_place(query, origin, api_key, language=DEFAULT_LANGUAGE):
     """在 origin 附近搜索地点，返回第一个有坐标的结果。"""
     response = requests.post(
         PLACES_URL,
@@ -121,6 +126,7 @@ def search_place(query, origin, api_key):
         },
         json={
             "textQuery": query,
+            "languageCode": language,
             "locationBias": {
                 "circle": {
                     "center": {
@@ -150,7 +156,7 @@ def search_place(query, origin, api_key):
     return None
 
 
-def walk_route(origin, destination, api_key):
+def walk_route(origin, destination, api_key, language=DEFAULT_LANGUAGE):
     response = requests.post(
         ROUTES_URL,
         headers={
@@ -165,6 +171,8 @@ def walk_route(origin, destination, api_key):
                     "routes.legs.steps.navigationInstruction",
                     "routes.legs.steps.startLocation",
                     "routes.legs.steps.endLocation",
+                    # 每一步的详细形状，用来判断走到了哪一步、有没有偏离路线
+                    "routes.legs.steps.polyline.encodedPolyline",
                 ]
             ),
         },
@@ -186,7 +194,7 @@ def walk_route(origin, destination, api_key):
                 }
             },
             "travelMode": "WALK",
-            "languageCode": "en-US",
+            "languageCode": language,
         },
         timeout=10,
     )
@@ -223,6 +231,12 @@ def walk_route(origin, destination, api_key):
                 "duration": step.get("staticDuration", ""),
                 "start": step.get("startLocation", {}).get("latLng", {}),
                 "end": step.get("endLocation", {}).get("latLng", {}),
+                "polyline": [
+                    [round(lat, 6), round(lng, 6)]
+                    for lat, lng in decode_polyline(
+                        step.get("polyline", {}).get("encodedPolyline", "")
+                    )
+                ],
             }
         )
 
@@ -234,45 +248,71 @@ def walk_route(origin, destination, api_key):
 
 
 class Navigator:
-    """保存目的地；根据 ESP32 发来的 GPS 计算步行路线，并缓存结果。"""
+    """保存目的地；根据 GPS 跟踪走到了路线的哪一步，只有偏离路线时才重新请求 Google。"""
 
-    def __init__(self, asr, query, api_key, reroute_m=DEFAULT_REROUTE_M, timing=None):
+    def __init__(
+        self,
+        asr,
+        query,
+        api_key,
+        off_route_m=DEFAULT_OFF_ROUTE_M,
+        language=DEFAULT_LANGUAGE,
+        timing=None,
+    ):
         self.asr = asr
         self.query = query
         self.api_key = api_key
-        self.reroute_m = reroute_m
+        self.off_route_m = off_route_m
+        self.language = language
         self.timing = dict(timing or {})
-        self._lock = threading.Lock()  # ESP32 同时发多个请求时，只调用一次 Google
+        self._lock = threading.Lock()  # 同时来多个请求时，只调用一次 Google
         self._searched = False
         self._destination = None
         self._route = None
         self._route_origin = None
+        self._tracker = None
+        self._off_route_count = 0
 
-    def update(self, origin):
-        """用当前 GPS 位置返回结果 JSON（dict）。"""
+    def update(self, origin, accuracy_m=None):
+        """用当前 GPS 位置返回结果 JSON（dict）。accuracy_m 是 GPS 精度（米），可以不给。"""
         with self._lock:
             # 第一次收到 GPS 时才搜索地点，用 GPS 位置做搜索范围；之后不再重复搜索
             if not self._searched:
                 start_time = time.time()
-                self._destination = search_place(self.query, origin, self.api_key)
+                self._destination = search_place(
+                    self.query, origin, self.api_key, language=self.language
+                )
                 self.timing["places_s"] = round(time.time() - start_time, 2)
                 self._searched = True
 
-            route_cached = False
+            route_cached = True
+            progress = None
             if self._destination:
-                moved_m = (
-                    haversine_m(origin, self._route_origin)
-                    if self._route_origin is not None
-                    else None
-                )
-                if moved_m is not None and moved_m < self.reroute_m:
-                    route_cached = True
-                else:
+                # GPS 精度差时放宽偏离判断，避免信号漂移就重新规划
+                threshold = self.off_route_m
+                if accuracy_m:
+                    threshold = max(threshold, 1.5 * float(accuracy_m))
+                if self._tracker is not None:
+                    progress = self._tracker.locate(origin, threshold)
+                    if progress["off_route_m"] > threshold:
+                        self._off_route_count += 1
+                    else:
+                        self._off_route_count = 0
+
+                if self._needs_route(origin):
+                    reason = "偏离路线，重新规划" if self._route else "规划路线"
                     start_time = time.time()
-                    self._route = walk_route(origin, self._destination, self.api_key)
+                    self._route = walk_route(
+                        origin, self._destination, self.api_key, language=self.language
+                    )
                     self.timing["routes_s"] = round(time.time() - start_time, 2)
                     self._route_origin = origin
-                    print(f"[nav] 新路线，起点 {origin[0]:.6f},{origin[1]:.6f}")
+                    self._off_route_count = 0
+                    steps = (self._route or {}).get("steps")
+                    self._tracker = RouteTracker(steps, origin) if steps else None
+                    progress = self._tracker.locate(origin, threshold) if self._tracker else None
+                    route_cached = False
+                    print(f"[nav] {reason}，起点 {origin[0]:.6f},{origin[1]:.6f}")
 
             if not self._destination:
                 status = "place_not_found"
@@ -291,10 +331,21 @@ class Navigator:
                 },
                 "destination": self._destination,
                 "route": self._route,
-                # True 表示这条路线是之前在附近（reroute_m 米内）算的，没有重新请求 Google
+                # True 表示这次没有请求 Google 路线（沿用已有路线）
                 "route_cached": route_cached,
+                # 走到了第几步、离下一个转弯多远、离路线多远（见 route_progress.py）
+                "progress": progress,
                 "timing": dict(self.timing),
             }
+
+    def _needs_route(self, origin):
+        if self._route is not None:
+            return self._off_route_count >= OFF_ROUTE_READINGS
+        # 还没有路线（或上次没找到）：离上次尝试的地方足够远才再试，避免每次 GPS 都请求
+        return (
+            self._route_origin is None
+            or haversine_m(origin, self._route_origin) >= self.off_route_m
+        )
 
 
 class JsonHandler(BaseHTTPRequestHandler):
@@ -317,8 +368,14 @@ class JsonHandler(BaseHTTPRequestHandler):
             self.send_json(400, {"status": "error", "error": str(exc)})
             return
 
+        # 可选：GPS 精度（米），例如 /json?lat=..&lng=..&acc=8
         try:
-            result = self.navigator.update(origin)
+            accuracy = float(params["acc"][0]) if "acc" in params else None
+        except ValueError:
+            accuracy = None
+
+        try:
+            result = self.navigator.update(origin, accuracy)
         except requests.RequestException as exc:
             print(f"[nav] Google API 请求失败：{exc}")
             self.send_json(502, {"status": "error", "error": f"Google API 请求失败：{exc}"})
@@ -391,10 +448,15 @@ def main():
         help="不用 ESP32 测试时手动给起点：纬度,经度（例如 40.8075,-73.9626）",
     )
     parser.add_argument(
-        "--reroute-m",
+        "--off-route-m",
         type=float,
-        default=DEFAULT_REROUTE_M,
-        help=f"移动超过多少米才重新请求路线，默认 {DEFAULT_REROUTE_M:g}",
+        default=DEFAULT_OFF_ROUTE_M,
+        help=f"离路线超过多少米算偏离并重新规划，默认 {DEFAULT_OFF_ROUTE_M:g}",
+    )
+    parser.add_argument(
+        "--language",
+        default=DEFAULT_LANGUAGE,
+        help=f"导航文字的语言，默认 {DEFAULT_LANGUAGE}（英文用 en-US）",
     )
     args = parser.parse_args()
 
@@ -431,7 +493,14 @@ def main():
 
     # 提取目的地关键词；地点搜索要等拿到起点（GPS）之后再做
     query = extract_destination(asr["text"])
-    navigator = Navigator(asr, query, api_key, reroute_m=args.reroute_m, timing=timing)
+    navigator = Navigator(
+        asr,
+        query,
+        api_key,
+        off_route_m=args.off_route_m,
+        language=args.language,
+        timing=timing,
+    )
 
     if not args.serve:
         result = navigator.update(args.origin)

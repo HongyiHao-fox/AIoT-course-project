@@ -69,7 +69,7 @@ Any other message with a `"t"` field, for example `{"t":"lidar","m":3.4}`, is fo
 |---|---|
 | `{"t":"heard","text":"Take me to the Butler Library"}` | What speech recognition heard |
 | `{"t":"dest","status":"ok","name":"Butler Library"}` | The destination that was found |
-| `{"t":"nav","status":"ok","now":"Head northwest","in_m":29,"left_m":242,"maneuver":"TURN_LEFT","next":"Turn left toward W 114th St"}` | The next instruction |
+| `{"t":"nav","status":"ok","now":"向西北方向出发","in_m":29,"left_m":242,"maneuver":"TURN_LEFT","next":"向左转，朝 W 114th St 方向","next_note":"走楼梯"}` | The next instruction |
 | `{"t":"error","msg":"cloud"}` | The iPhone could not reach the cloud. It can repeat every few seconds, so don't beep for every one. |
 
 `dest` status values:
@@ -93,10 +93,14 @@ Any other message with a `"t"` field, for example `{"t":"lidar","m":3.4}`, is fo
 
 `nav` fields:
 
-- `in_m`: meters to the next maneuver, measured from the latest GPS position.
-- `left_m`: total route length in meters. It's measured from where the route was last computed, so it is approximate.
+- `now`: the step the user is on right now. The cloud tracks progress along the route, so this changes right after each turn.
+- `in_m`: meters **along the route** to the next maneuver.
+- `left_m`: meters left to the destination.
+- `note` (optional): a warning for the current step, for example `走楼梯` (take the stairs).
+- `next_note` (optional): a warning for the next step. Announce it before the turn, so the user is ready for stairs.
 - `maneuver`: Google's maneuver name: `DEPART`, `STRAIGHT`, `TURN_LEFT`, `TURN_RIGHT`, `TURN_SLIGHT_LEFT`, `TURN_SLIGHT_RIGHT`, `TURN_SHARP_LEFT`, `TURN_SHARP_RIGHT`, `UTURN_LEFT`, `UTURN_RIGHT`, `RAMP_LEFT`, `RAMP_RIGHT`, `MERGE`, `FORK_LEFT`, `FORK_RIGHT`, `FERRY`, `ROUNDABOUT_LEFT`, `ROUNDABOUT_RIGHT`, `NAME_CHANGE`. We add `ARRIVE` when the next stop is the destination. Treat unknown values like `STRAIGHT`.
-- `now` and `next` are English text (at most 120 characters).
+- `now`, `next`, `note` and `next_note` are **Chinese** text by default, at most 120 characters. The cloud can switch to English with `python server/app.py --language en-US`. In UTF-8, Chinese characters take 3 bytes each, so a message can be a few hundred bytes. Keep the receive buffer at least 1 KB.
+- A new route is only computed when the user is off the route (more than 25 m away, or more for poor GPS, two readings in a row). `nav` messages continue as normal after that.
 
 ## A typical session
 

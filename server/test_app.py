@@ -34,6 +34,7 @@ ROUTE = {
             "step": 2,
             "maneuver": "TURN_LEFT",
             "instruction": "Turn left toward W 114th St",
+            "notes": ["Take the stairs"],
             "distance_m": 166,
             "end": {"latitude": 40.8064, "longitude": -73.9631},
         },
@@ -46,11 +47,12 @@ def google(monkeypatch):
     """假的 Google Places / Routes，不联网、不花钱。"""
     calls = {"places": 0, "routes": 0, "fail": False}
 
-    def search_place(query, origin, api_key):
+    def search_place(query, origin, api_key, language=None):
         calls["places"] += 1
+        calls["language"] = language
         return dict(BUTLER) if "butler" in query.lower() else None
 
-    def walk_route(origin, destination, api_key):
+    def walk_route(origin, destination, api_key, language=None):
         if calls["fail"]:
             raise requests.HTTPError("403 Client Error: Forbidden")
         calls["routes"] += 1
@@ -101,9 +103,31 @@ def test_audio_sets_destination_and_returns_instruction(client, google):
     assert nav["now"] == "Head northwest"
     assert nav["maneuver"] == "TURN_LEFT"
     assert nav["next"] == "Turn left toward W 114th St"
+    assert nav["next_note"] == "Take the stairs"
     assert 20 <= nav["in_m"] <= 40
-    assert nav["left_m"] == 242
-    assert google == {"places": 1, "routes": 1, "fail": False}
+    assert google == {"places": 1, "routes": 1, "fail": False, "language": "zh-CN"}
+
+
+def test_walking_along_route_does_not_call_google_again(client, google):
+    send(client, START)
+    send_audio(client)
+    # 沿第一段往西北走：还在路线上，不需要新路线；距离越来越近
+    distances = []
+    for lat, lng in [(40.80753, -73.96269), (40.80756, -73.96279), (40.80759, -73.96288)]:
+        (nav,) = send(client, {"t": "gps", "lat": lat, "lng": lng, "acc": 5})
+        distances.append(nav["in_m"])
+    assert distances == sorted(distances, reverse=True)
+    assert google["routes"] == 1
+
+
+def test_far_off_route_twice_gets_new_route(client, google):
+    send(client, START)
+    send_audio(client)
+    away = {"t": "gps", "lat": 40.8090, "lng": -73.9600}  # 离路线两三百米
+    send(client, away)
+    assert google["routes"] == 1  # 只偏离一次：可能是 GPS 跳动，先不重新规划
+    send(client, away)
+    assert google["routes"] == 2
 
 
 def test_destination_before_gps_is_announced_once(client):
@@ -130,7 +154,7 @@ def test_arrived_at_route_end_far_from_place_point(client, monkeypatch):
     # 真实情况：Google 的路线终点在 W 114th St 路边，离 Butler Library 的地点坐标 25 米
     end_on_street = {"latitude": 40.806163, "longitude": -73.963337}
     route = {**ROUTE, "steps": [*ROUTE["steps"], {**ROUTE["steps"][1], "end": end_on_street}]}
-    monkeypatch.setattr(nav_server, "walk_route", lambda origin, destination, api_key: route)
+    monkeypatch.setattr(nav_server, "walk_route", lambda origin, destination, api_key, **kw: route)
     send(client, START)
     send_audio(client)
     (nav,) = send(client, {"t": "gps", "lat": end_on_street["latitude"], "lng": end_on_street["longitude"]})
