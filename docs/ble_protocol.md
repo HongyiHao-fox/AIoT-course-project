@@ -1,0 +1,121 @@
+# NavAid Bluetooth protocol (ESP32 ⇄ iPhone)
+
+```
+ESP32 ──Bluetooth LE──▶ iPhone app ──HTTP──▶ cloud (server/app.py)
+  ▲                        │                      │
+  └──── short replies ◀────┴────── replies ◀──────┘
+```
+
+- **ESP32**: a sensor. It sends microphone recordings (and optionally GPS), receives short replies, and does simple things with them (beep, play a sound).
+- **iPhone app** (`app/`): a relay. It forwards every ESP32 message to the cloud and sends the cloud's replies back unchanged. It does no processing. **By default it uses the iPhone's own GPS for the position**, like Apple Maps, because a phone is much more accurate in the city than a small GPS module.
+- **Cloud**: does all the work (speech recognition, place search, walking route).
+
+## Bluetooth setup
+
+The ESP32 is the BLE **peripheral** (GATT server). The iPhone connects to it.
+
+| Item | UUID | Direction | Properties |
+|---|---|---|---|
+| Service | `ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4` | | |
+| TX: JSON messages | `81E9E9B4-88EE-46F0-BB3F-BB276BBB7939` | ESP32 → iPhone | notify |
+| AUDIO: recording data | `72AF6DDF-3A78-489A-8D63-D5432587E214` | ESP32 → iPhone | notify |
+| RX: JSON messages | `B1563454-43C7-4E07-AC64-5E5B8706901C` | iPhone → ESP32 | write, write without response |
+
+- Advertise the name `NavAid`.
+- Put the **service UUID in the advertising packet**, not only in the scan response. The iPhone app can only find the device in the background by this UUID. With the Arduino BLE library, `addServiceUUID()` + `setScanResponse(true)` does this (the name then moves to the scan response).
+
+## Message format
+
+- Messages are **UTF-8 JSON, one message per line, ending with `\n`**.
+- One BLE packet holds about 180 bytes, so a message can arrive in several pieces. **Both sides keep adding bytes until they see `\n`**, then parse the line.
+- When sending, use pieces of **at most 180 bytes**, with a short pause (about 5–10 ms) between notifications. Sending faster can lose data.
+- Every message has a `"t"` field (its type). **Ignore fields and types you don't know**: we will add more later.
+
+## ESP32 → iPhone
+
+### GPS (TX, optional)
+
+```json
+{"t":"gps","lat":40.807500,"lng":-73.962600}
+```
+
+The app only uses these messages when its 位置来源 (location source) setting is **ESP32 GPS**. With the default setting, **iPhone GPS**, it ignores them and sends the phone's position in the same format instead. The firmware can still send GPS; it does no harm.
+
+- Send every 1–2 seconds while the GPS has a fix. The app uploads at most one position every 2 seconds.
+- Use 6 decimal places. With Arduino `String(lat, 6)` or `snprintf("%.6f")`. Plain `String(lat)` keeps only 2 decimals (about 1 km error).
+- **Don't send when there is no fix.** Many GPS libraries report `0,0` before they have a fix, and the cloud rejects `0,0`.
+
+### Recording a destination (TX + AUDIO)
+
+When the user presses the button and says where to go:
+
+1. TX: `{"t":"audio_start","rate":16000,"bits":16,"ch":1,"bytes":146090}`
+2. AUDIO: the raw recording, in pieces of up to 180 bytes, about 10 ms apart.
+3. TX: `{"t":"audio_end"}`
+
+Recording format:
+
+- 16-bit signed little-endian PCM, mono, **16 kHz** (8 kHz also works and halves the transfer time). No WAV header: the app adds it.
+- `bytes` is the total length of the recording. The app uses it to detect lost data.
+- At about 15 KB/s, a 5-second recording at 16 kHz takes about 10 seconds to send. Maximum length: 2 MB.
+
+### Other sensors (TX)
+
+Any other message with a `"t"` field, for example `{"t":"lidar","m":3.4}`, is forwarded to the cloud. The cloud ignores these for now.
+
+## iPhone → ESP32 (RX)
+
+| Message | Meaning |
+|---|---|
+| `{"t":"heard","text":"Take me to the Butler Library"}` | What speech recognition heard |
+| `{"t":"dest","status":"ok","name":"Butler Library"}` | The destination that was found |
+| `{"t":"nav","status":"ok","now":"Head northwest","in_m":29,"left_m":242,"maneuver":"TURN_LEFT","next":"Turn left toward W 114th St"}` | The next instruction |
+| `{"t":"error","msg":"cloud"}` | The iPhone could not reach the cloud. It can repeat every few seconds, so don't beep for every one. |
+
+`dest` status values:
+
+| Status | Meaning |
+|---|---|
+| `ok` | Destination found (`name`) |
+| `waiting_for_gps` | Destination heard; the search starts when a GPS position arrives |
+| `place_not_found` | No place matched (`query` = what was searched) |
+| `not_understood` | No destination in the recording. Ask the user to try again. |
+
+`nav` status values:
+
+| Status | Meaning |
+|---|---|
+| `ok` | Walk `now`. In `in_m` meters, do `maneuver` / `next` |
+| `arrived` | Within 15 m of the destination (`name`) |
+| `no_destination` | No destination set yet |
+| `waiting_for_gps` | Destination set, no GPS position yet |
+| `place_not_found`, `route_not_found` | Navigation not possible |
+
+`nav` fields:
+
+- `in_m`: meters to the next maneuver, measured from the latest GPS position.
+- `left_m`: total route length in meters. It's measured from where the route was last computed, so it is approximate.
+- `maneuver`: Google's maneuver name: `DEPART`, `STRAIGHT`, `TURN_LEFT`, `TURN_RIGHT`, `TURN_SLIGHT_LEFT`, `TURN_SLIGHT_RIGHT`, `TURN_SHARP_LEFT`, `TURN_SHARP_RIGHT`, `UTURN_LEFT`, `UTURN_RIGHT`, `RAMP_LEFT`, `RAMP_RIGHT`, `MERGE`, `FORK_LEFT`, `FORK_RIGHT`, `FERRY`, `ROUNDABOUT_LEFT`, `ROUNDABOUT_RIGHT`, `NAME_CHANGE`. We add `ARRIVE` when the next stop is the destination. Treat unknown values like `STRAIGHT`.
+- `now` and `next` are English text (at most 120 characters).
+
+## A typical session
+
+```
+ESP32                         iPhone                        cloud
+  │ gps ───────────────────────▶ │ ── /api/device/message ──▶ │
+  │ ◀──────────── nav: no_destination ◀──────────────────────── │
+  │ audio_start, PCM…, audio_end ▶ │ ── /api/device/audio (WAV) ▶│ speech → place → route
+  │ ◀── heard, dest: ok, nav: ok ◀──────────────────────────────│
+  │ gps (every 1–2 s) ─────────▶ │ ─────────────────────────▶ │ new route after moving 30 m
+  │ ◀──────────── nav: ok / arrived ◀───────────────────────────│
+```
+
+## Testing without the real firmware
+
+`firmware/ble_test/ble_test.ino` implements this protocol on an Adafruit ESP32 Feather V2:
+
+- It sends a fake GPS walk from 116th St & Broadway to Butler Library.
+- It sends a test recording when you press SW38 or type `a` in the serial monitor.
+- It prints every message it receives.
+
+Run `firmware/ble_test/make_test_audio.py` first to create `test_audio.h`.

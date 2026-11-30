@@ -1,10 +1,3 @@
-"""
-语音识别模块：faster-whisper large-v3-turbo
-用法：
-    python asr.py test.m4a
-    python asr.py test.m4a --device cpu
-输出：识别结果的 JSON
-"""
 import argparse
 from pathlib import Path
 
