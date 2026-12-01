@@ -45,6 +45,65 @@ struct NavigationInfoSection: View {
     }
 }
 
+struct CameraSection: View {
+    @ObservedObject var bridge: Bridge
+
+    var body: some View {
+        Section {
+            if let image = bridge.cameraImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .overlay { ObstacleBoxes(obstacles: bridge.obstacles) }
+                    .accessibilityHidden(true)
+            }
+            if bridge.cameraImage != nil && bridge.obstacles.isEmpty {
+                Text("没有发现障碍物").foregroundStyle(.secondary)
+            }
+            ForEach(bridge.obstacles.prefix(5)) { obstacle in
+                LabeledContent(
+                    obstacle.name,
+                    value: "\(obstacle.positionName) · \(Int(obstacle.confidence * 100))%"
+                )
+            }
+            Text(bridge.cameraStatus)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("摄像头 · 障碍物")
+        } footer: {
+            Text("ESP32 拍的照片通过蓝牙传到 iPhone，在手机上用 YOLO 识别，结果发回 ESP32。")
+        }
+    }
+}
+
+private struct ObstacleBoxes: View {
+    let obstacles: [Obstacle]
+
+    var body: some View {
+        GeometryReader { geometry in
+            ForEach(obstacles) { obstacle in
+                let rect = CGRect(
+                    x: obstacle.box.minX * geometry.size.width,
+                    y: obstacle.box.minY * geometry.size.height,
+                    width: obstacle.box.width * geometry.size.width,
+                    height: obstacle.box.height * geometry.size.height
+                )
+                ZStack(alignment: .topLeading) {
+                    Rectangle().stroke(Color.red, lineWidth: 2)
+                    Text(obstacle.name)
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3)
+                        .background(Color.red)
+                }
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+            }
+        }
+    }
+}
+
 struct LogList: View {
     @ObservedObject var bridge: Bridge
 

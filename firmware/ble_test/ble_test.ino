@@ -1,15 +1,18 @@
 // NavAid 蓝牙测试固件（Adafruit ESP32 Feather V2），用来在正式固件完成前测试 iPhone App。
-// 协议见 docs/ble_protocol.md。编译前先运行 make_test_audio.py 生成 test_audio.h。
+// 协议见 docs/ble_protocol.md。编译前先运行 make_test_audio.py 和 make_test_image.py，
+// 生成 test_audio.h 和 test_image.h。
 
 #include <BLE2902.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
 
 #include "test_audio.h"
+#include "test_image.h"
 
 #define SERVICE_UUID "eca0d6ce-14ec-4ee6-8a95-332aff8b42d4"
 #define TX_UUID      "81e9e9b4-88ee-46f0-bb3f-bb276bbb7939"  // ESP32 → iPhone：JSON（notify）
 #define AUDIO_UUID   "72af6ddf-3a78-489a-8d63-d5432587e214"  // ESP32 → iPhone：PCM 录音（notify）
+#define IMAGE_UUID   "d76f0b2a-b88f-42e8-9b21-169587f99864"  // ESP32 → iPhone：JPEG 照片（notify）
 #define RX_UUID      "b1563454-43c7-4e07-ac64-5e5b8706901c"  // iPhone → ESP32：JSON（write）
 
 // 板子上的 SW38 按键，按下是 LOW。如果没按也一直触发，把它改成 false，只用串口输入 a
@@ -26,6 +29,7 @@ const int WALK_STEPS = 40;
 
 BLECharacteristic *txChar;
 BLECharacteristic *audioChar;
+BLECharacteristic *imageChar;
 volatile bool connected = false;
 bool walking = false;
 int walkStep = 0;
@@ -101,6 +105,17 @@ void sendTestAudio() {
   walkStep = 0;
 }
 
+// 模拟摄像头拍一张照片：img_start → JPEG 数据块 → img_end，iPhone 收到后用 YOLO 识别
+void sendTestImage() {
+  char head[60];
+  snprintf(head, sizeof head, "{\"t\":\"img_start\",\"bytes\":%u}", (unsigned)TEST_IMAGE_LEN);
+  sendLine(head);
+  unsigned long t0 = millis();
+  notifyChunks(imageChar, TEST_IMAGE, TEST_IMAGE_LEN, 10);
+  sendLine("{\"t\":\"img_end\"}");
+  Serial.printf("[照片] 发送 %u 字节，用时 %.1f 秒\n", (unsigned)TEST_IMAGE_LEN, (millis() - t0) / 1000.0);
+}
+
 void setup() {
   Serial.begin(115200);
   if (USE_BUTTON) pinMode(BUTTON_PIN, INPUT);  // GPIO38 只能输入，没有内部上拉
@@ -115,6 +130,8 @@ void setup() {
   txChar->addDescriptor(new BLE2902());
   audioChar = service->createCharacteristic(AUDIO_UUID, BLECharacteristic::PROPERTY_NOTIFY);
   audioChar->addDescriptor(new BLE2902());
+  imageChar = service->createCharacteristic(IMAGE_UUID, BLECharacteristic::PROPERTY_NOTIFY);
+  imageChar->addDescriptor(new BLE2902());
   BLECharacteristic *rx = service->createCharacteristic(
       RX_UUID, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
   rx->setCallbacks(new RxCallbacks());
@@ -130,6 +147,7 @@ void setup() {
 
   Serial.println("[ble] 正在广播 NavAid，打开 iPhone App 连接");
   Serial.println("按 SW38 按键或在串口输入 a：发送测试录音");
+  Serial.println("在串口输入 p：发送测试照片");
 }
 
 void loop() {
@@ -138,8 +156,17 @@ void loop() {
     sendGps();
   }
 
+  int key = Serial.available() ? tolower(Serial.read()) : -1;
+  if (key == 'p') {
+    if (connected) {
+      sendTestImage();
+    } else {
+      Serial.println("还没有连接 iPhone");
+    }
+  }
+
   bool pressed = USE_BUTTON && digitalRead(BUTTON_PIN) == LOW;
-  bool typed = Serial.available() && tolower(Serial.read()) == 'a';
+  bool typed = key == 'a';
   if ((pressed || typed) && millis() - lastAudio > 5000) {
     lastAudio = millis();
     if (connected) {

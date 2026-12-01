@@ -8,6 +8,8 @@ enum NavAidBLE {
     static let txUUID = "81E9E9B4-88EE-46F0-BB3F-BB276BBB7939"
     /// ESP32 → iPhone：录音的原始 PCM 数据（notify）
     static let audioUUID = "72AF6DDF-3A78-489A-8D63-D5432587E214"
+    /// ESP32 → iPhone：摄像头拍的 JPEG 图片（notify）
+    static let imageUUID = "D76F0B2A-B88F-42E8-9B21-169587F99864"
     /// iPhone → ESP32：JSON 消息，每条以 \n 结尾（write）
     static let rxUUID = "B1563454-43C7-4E07-AC64-5E5B8706901C"
 }
@@ -93,6 +95,40 @@ struct AudioCollector {
 }
 
 /// 给原始 PCM 加上 44 字节的 WAV 文件头，云端就能直接识别
+// 收集 ESP32 发来的一张图片：img_start → 很多 JPEG 数据块 → img_end
+struct ImageCollector {
+    struct Frame {
+        let jpeg: Data
+        let expectedBytes: Int?
+        /// 从 img_start 到 img_end 用了多久（蓝牙传输时间）
+        let transferSeconds: Double
+    }
+
+    private(set) var isActive = false
+    private var expectedBytes: Int?
+    private var started = Date()
+    private var jpeg = Data()
+    let maxBytes = 500_000
+
+    mutating func start(_ message: [String: Any]) {
+        expectedBytes = message["bytes"] as? Int
+        jpeg.removeAll(keepingCapacity: true)
+        started = Date()
+        isActive = true
+    }
+
+    mutating func append(_ chunk: Data) {
+        guard isActive, jpeg.count + chunk.count <= maxBytes else { return }
+        jpeg.append(chunk)
+    }
+
+    mutating func finish() -> Frame? {
+        guard isActive else { return nil }
+        isActive = false
+        return Frame(jpeg: jpeg, expectedBytes: expectedBytes, transferSeconds: Date().timeIntervalSince(started))
+    }
+}
+
 enum WAV {
     static func wrap(pcm: Data, sampleRate: Int, bitsPerSample: Int, channels: Int) -> Data {
         let blockAlign = channels * bitsPerSample / 8

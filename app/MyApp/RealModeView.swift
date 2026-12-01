@@ -11,6 +11,8 @@ struct RealModeView: View {
                 InstructionCard(bridge: bridge)
             }
 
+            CameraSection(bridge: bridge)
+
             Section {
                 DeviceStatusRow(ble: bridge.ble)
                 LocationRow(location: bridge.location)

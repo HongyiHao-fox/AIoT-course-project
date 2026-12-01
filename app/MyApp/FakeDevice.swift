@@ -13,11 +13,29 @@ final class FakeDevice {
 
     func start() {
         // 2 秒后模拟用户按下按键，说 "Take me to the Butler Library"
+        // 再过 2 秒模拟摄像头拍一张照片
         pending = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             if Task.isCancelled { return }
             self?.sendRecording()
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled { return }
+            self?.sendTestImage()
         }
+    }
+
+    func sendTestImage() {
+        guard let url = Bundle.main.url(forResource: "test_image", withExtension: "jpg"),
+              let jpeg = try? Data(contentsOf: url) else {
+            bridge?.addLog("找不到 test_image.jpg，无法模拟拍照")
+            return
+        }
+        bridge?.addLog("模拟拍照：发送测试图片")
+        sendLine(["t": "img_start", "bytes": jpeg.count])
+        for offset in stride(from: 0, to: jpeg.count, by: chunkSize) {
+            bridge?.receiveImage(jpeg.subdata(in: offset..<min(offset + chunkSize, jpeg.count)))
+        }
+        sendLine(["t": "img_end"])
     }
 
     func stop() {

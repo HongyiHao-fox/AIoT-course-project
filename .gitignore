@@ -37,3 +37,7 @@ firmware/ble_test/test_audio.h
 
 # Cloud Run 部署用的密钥（由 deploy/cloudrun.sh 生成）
 deploy/env.yaml
+
+# iPhone App 的 YOLO 模型（由 app/export_yolo.py 生成）
+app/MyApp/*.mlpackage
+firmware/ble_test/test_image.h

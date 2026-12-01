@@ -1,6 +1,7 @@
 import Combine
 import CoreLocation
 import Foundation
+import UIKit
 
 /// 中转站：ESP32 →（蓝牙）→ iPhone →（网络）→ 云端，再把云端的回复发回 ESP32
 final class Bridge: ObservableObject {
@@ -39,6 +40,11 @@ final class Bridge: ObservableObject {
     @Published private(set) var simulating = false
     @Published private(set) var log: [LogEntry] = []
 
+    // 摄像头：ESP32 拍的最新一张图和在 iPhone 上识别出的障碍物
+    @Published private(set) var cameraImage: UIImage?
+    @Published private(set) var obstacles: [Obstacle] = []
+    @Published private(set) var cameraStatus = "还没有收到 ESP32 的图片"
+
     enum Mode: String, Hashable {
         case real, test
     }
@@ -48,6 +54,10 @@ final class Bridge: ObservableObject {
 
     private var framer = LineFramer()
     private var audio = AudioCollector()
+    private var images = ImageCollector()
+    private let detector = ObstacleDetector()
+    private var detecting = false
+    private var lastObstacleSummary: String?
     private var fakeDevice: FakeDevice?
     private var gpsInFlight = false
     private var lastGPSUpload = Date.distantPast
@@ -71,6 +81,7 @@ final class Bridge: ObservableObject {
     private init() {
         ble.onTX = { [weak self] chunk in self?.receiveTX(chunk) }
         ble.onAudio = { [weak self] chunk in self?.receiveAudio(chunk) }
+        ble.onImage = { [weak self] chunk in self?.receiveImage(chunk) }
         ble.onReadyChange = { [weak self] ready in
             guard let self else { return }
             self.addLog(ready ? "ESP32 已连接" : "ESP32 已断开")
@@ -159,6 +170,10 @@ final class Bridge: ObservableObject {
             addLog("正在接收录音…")
         case "audio_end":
             finishAudio()
+        case "img_start":
+            images.start(message)
+        case "img_end":
+            finishImage()
         default:
             // 其他消息（以后的新传感器）原样交给云端处理
             relay { try await $0.sendMessage(line) }
@@ -173,6 +188,62 @@ final class Bridge: ObservableObject {
         gpsInFlight = true
         lastGPSUpload = Date()
         relay({ try await $0.sendMessage(line) }, done: { [weak self] in self?.gpsInFlight = false })
+    }
+
+    // IMAGE 特征收到的图片数据
+    func receiveImage(_ chunk: Data) {
+        images.append(chunk)
+    }
+
+    // 收完一张图：在 iPhone 上跑 YOLO，结果显示在屏幕上并发给 ESP32
+    private func finishImage() {
+        guard let frame = images.finish() else { return }
+        guard let image = UIImage(data: frame.jpeg), let cgImage = image.cgImage else {
+            let expected = frame.expectedBytes.map { " / \($0)" } ?? ""
+            addLog("图片解码失败：收到 \(frame.jpeg.count)\(expected) 字节")
+            return
+        }
+        // 上一张还在识别就丢掉这张，避免越积越多
+        guard !detecting else { return }
+        detecting = true
+        Task {
+            defer { detecting = false }
+            do {
+                let result = try await detector.detect(cgImage)
+                cameraImage = image
+                obstacles = result.obstacles
+                cameraStatus = String(
+                    format: "%d×%d，%.0f KB，蓝牙传输 %.1f 秒，识别 %.0f 毫秒",
+                    cgImage.width, cgImage.height, Double(frame.jpeg.count) / 1024,
+                    frame.transferSeconds, result.milliseconds
+                )
+                sendToDevice(Self.obstacleMessage(result.obstacles))
+                let summary = result.obstacles.prefix(3).map { "\($0.name)（\($0.positionName)）" }
+                    .joined(separator: "、")
+                if summary != lastObstacleSummary {
+                    lastObstacleSummary = summary
+                    addLog("障碍物：\(summary.isEmpty ? "没有" : summary)")
+                }
+            } catch {
+                cameraStatus = "识别失败：\(error.localizedDescription)"
+                addLog(cameraStatus)
+            }
+        }
+    }
+
+    // 发给 ESP32 的障碍物消息：最多 3 个，按框的大小（远近）排序。
+    // area、conf 用整数百分比，避免小数在 JSON 里变成 0.95999999999999996
+    static func obstacleMessage(_ obstacles: [Obstacle]) -> [String: Any] {
+        let items: [[String: Any]] = obstacles.prefix(3).map {
+            [
+                "name": $0.name,
+                "label": $0.label,
+                "pos": $0.position,
+                "area": Int(($0.area * 100).rounded()),
+                "conf": Int((Double($0.confidence) * 100).rounded()),
+            ]
+        }
+        return ["t": "obstacles", "items": items]
     }
 
     private func finishAudio() {
@@ -248,6 +319,10 @@ final class Bridge: ObservableObject {
     }
 
     /// 模拟设备：再按一次按键，重新发送录音
+    func sendSimulatedImage() {
+        fakeDevice?.sendTestImage()
+    }
+
     func resendSimulatedRecording() {
         fakeDevice?.sendRecording()
     }

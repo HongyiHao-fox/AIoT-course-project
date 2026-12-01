@@ -10,12 +10,15 @@ final class BLEManager: NSObject, ObservableObject {
     var onTX: ((Data) -> Void)?
     /// 收到一块录音数据（PCM）
     var onAudio: ((Data) -> Void)?
+    /// 收到一块图片数据（JPEG）
+    var onImage: ((Data) -> Void)?
     /// 连接状态变化（true = 可以收发数据）
     var onReadyChange: ((Bool) -> Void)?
 
     private let serviceID = CBUUID(string: NavAidBLE.serviceUUID)
     private let txID = CBUUID(string: NavAidBLE.txUUID)
     private let audioID = CBUUID(string: NavAidBLE.audioUUID)
+    private let imageID = CBUUID(string: NavAidBLE.imageUUID)
     private let rxID = CBUUID(string: NavAidBLE.rxUUID)
 
     private var central: CBCentralManager!
@@ -149,7 +152,7 @@ extension BLEManager: CBPeripheralDelegate {
             status = "设备上没有导航服务，请检查 ESP32 固件"
             return
         }
-        peripheral.discoverCharacteristics([txID, audioID, rxID], for: service)
+        peripheral.discoverCharacteristics([txID, audioID, imageID, rxID], for: service)
     }
 
     func peripheral(
@@ -159,7 +162,7 @@ extension BLEManager: CBPeripheralDelegate {
     ) {
         for characteristic in service.characteristics ?? [] {
             switch characteristic.uuid {
-            case txID, audioID:
+            case txID, audioID, imageID:
                 peripheral.setNotifyValue(true, for: characteristic)
             case rxID:
                 rx = characteristic
@@ -182,6 +185,8 @@ extension BLEManager: CBPeripheralDelegate {
             onTX?(value)
         case audioID:
             onAudio?(value)
+        case imageID:
+            onImage?(value)
         default:
             break
         }
