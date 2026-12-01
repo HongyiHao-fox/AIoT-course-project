@@ -19,6 +19,26 @@ final class LocationProvider: NSObject, ObservableObject {
     /// 收到一个可以用的新位置
     var onLocation: ((CLLocation) -> Void)?
 
+    /// 是否接受模拟出来的位置（模拟器、Xcode 模拟定位）：默认不接受，只有进入测试模式才接受
+    var allowSimulated = false {
+        didSet {
+            guard wanted, oldValue != allowSimulated else { return }
+            if Self.isSimulator {
+                status = allowSimulated ? "等待模拟器位置（Features > Location）…" : Self.realModeOnSimulator
+            }
+            // 重新开始定位，马上拿一个新位置（位置不动时系统不会自己再发）
+            manager.stopUpdatingLocation()
+            manager.startUpdatingLocation()
+        }
+    }
+
+    private static let realModeOnSimulator = "真实模式：模拟器没有真实 GPS，请在 iPhone 上使用"
+
+    /// 这个位置是不是模拟出来的
+    static func isSimulated(_ location: CLLocation) -> Bool {
+        isSimulator || location.sourceInformation?.isSimulatedBySoftware == true
+    }
+
     private let manager = CLLocationManager()
     private var wanted = false
     private var askedForPrecise = false
@@ -56,7 +76,11 @@ final class LocationProvider: NSObject, ObservableObject {
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
         manager.startUpdatingLocation()
-        status = Self.isSimulator ? "等待模拟器位置（Features > Location）…" : "正在定位…"
+        if Self.isSimulator {
+            status = allowSimulated ? "等待模拟器位置（Features > Location）…" : Self.realModeOnSimulator
+        } else {
+            status = "正在定位…"
+        }
         askForPreciseLocationIfNeeded()
     }
 
@@ -90,22 +114,23 @@ extension LocationProvider: CLLocationManagerDelegate {
             status = "“精确位置”已关闭：设置 > 隐私与安全性 > 定位服务 > NavAid > 精确位置"
             return
         }
+        let simulated = Self.isSimulated(location)
+        if simulated && !allowSimulated {
+            status = Self.isSimulator
+                ? Self.realModeOnSimulator
+                : "位置是 Xcode 模拟的，真实模式不用。Xcode 底部定位按钮选 Don't Simulate Location"
+            return
+        }
         if -location.timestamp.timeIntervalSinceNow > Self.maxAgeS {
             return  // 缓存的旧位置
         }
-        if !Self.isSimulator {
-            if location.sourceInformation?.isSimulatedBySoftware == true {
-                // 在 Xcode 底部的定位按钮里选了模拟位置：真 iPhone 上不用
-                status = "位置是 Xcode 模拟的，已忽略。Xcode 底部定位按钮选 Don't Simulate Location"
-                return
-            }
-            if accuracy > Self.maxAccuracyM {
-                status = String(format: "GPS 信号弱（±%.0f 米），等待更准的位置…", accuracy)
-                return
-            }
+        if !simulated && accuracy > Self.maxAccuracyM {
+            status = String(format: "GPS 信号弱（±%.0f 米），等待更准的位置…", accuracy)
+            return
         }
 
-        status = String(format: "%@ ±%.0f 米", Self.isSimulator ? "模拟器位置" : "GPS", accuracy)
+        let source = Self.isSimulator ? "模拟器位置" : (simulated ? "Xcode 模拟位置" : "GPS")
+        status = String(format: "%@ ±%.0f 米", source, accuracy)
         onLocation?(location)
     }
 

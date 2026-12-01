@@ -1,118 +1,89 @@
 import SwiftUI
 
 struct ContentView: View {
-    @ObservedObject private var bridge = Bridge.shared
-    @AppStorage(Bridge.serverURLKey) private var serverURL = ""
-    @AppStorage(Bridge.tokenKey) private var token = ""
-    @AppStorage(Bridge.simulateKey) private var simulate = false
-    @AppStorage(Bridge.locationSourceKey) private var locationSource = "phone"
-    @State private var testDestination = ""
+    @State private var path: [Bridge.Mode] = Self.launchPath()
 
     var body: some View {
-        NavigationStack {
-            Form {
-                DeviceSection(ble: bridge.ble)
-
-                Section {
-                    Picker("位置来源", selection: $locationSource) {
-                        Text("iPhone GPS").tag("phone")
-                        Text("ESP32 GPS").tag("esp32")
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: locationSource) { _, source in bridge.setLocationSource(phone: source == "phone") }
-                    if locationSource == "phone" {
-                        LocationRow(location: bridge.location)
-                    }
-                } header: {
-                    Text("位置")
-                } footer: {
-                    Text("真 iPhone：只用真实 GPS（和 Apple 地图一样，锁屏后也继续）。模拟器：用模拟器的位置，在 Features > Location 设置，或运行 app/simulate_walk.sh。")
-                }
-
-                Section {
-                    Toggle("模拟 ESP32 按键和录音", isOn: $simulate)
-                        .onChange(of: simulate) { _, on in bridge.setSimulation(on) }
-                    if bridge.simulating {
-                        Button("模拟按键：重新发送录音") { bridge.resendSimulatedRecording() }
-                    }
-                } footer: {
-                    Text("没有 ESP32 时打开：App 假装 ESP32 的按键被按下，并发送测试录音（\"Take me to the Butler Library\"）。")
-                }
-
-                Section("导航") {
-                    LabeledContent("GPS", value: bridge.lastGPS)
-                    LabeledContent("听到", value: bridge.heard)
-                    LabeledContent("目的地", value: bridge.destination)
-                    LabeledContent("指令", value: bridge.instruction)
-                }
-
-                Section {
-                    TextField("点这里填服务器地址（必填）", text: $serverURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .accessibilityLabel("服务器地址")
-                    SecureField("设备密码（没有设置可以留空）", text: $token)
-                        .accessibilityLabel("设备密码")
-                    Button("测试连接") { bridge.checkCloud() }
-                    LabeledContent("状态", value: bridge.cloudStatus)
-                } header: {
-                    Text("云端")
-                } footer: {
-                    Text("模拟器：http://127.0.0.1:8000。真 iPhone：电脑的局域网 IP，例如 http://10.206.13.1:8000。")
-                }
-
-                Section {
-                    TextField("输入目的地", text: $testDestination)
-                        .accessibilityLabel("测试目的地")
-                    Button("发送") {
-                        let text = testDestination.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !text.isEmpty { bridge.sendTestDestination(text) }
-                    }
-                } header: {
-                    Text("测试")
-                } footer: {
-                    Text("正常使用时目的地来自 ESP32 的麦克风。这里只在没有录音时测试用。")
-                }
-
-                Section("记录") {
-                    if bridge.log.isEmpty {
-                        Text("还没有记录").foregroundStyle(.secondary)
-                    }
-                    ForEach(bridge.log.reversed()) { entry in
-                        Text(entry.text)
-                            .font(.footnote.monospaced())
+        NavigationStack(path: $path) {
+            HomeView()
+                .navigationDestination(for: Bridge.Mode.self) { mode in
+                    switch mode {
+                    case .real: RealModeView()
+                    case .test: TestModeView()
                     }
                 }
-            }
-            .navigationTitle("NavAid")
         }
+    }
+
+    // 模拟器测试用：启动参数 -startMode real 或 -startMode test 直接进入某个模式
+    private static func launchPath() -> [Bridge.Mode] {
+        guard let raw = UserDefaults.standard.string(forKey: "startMode"),
+              let mode = Bridge.Mode(rawValue: raw) else { return [] }
+        return [mode]
     }
 }
 
-/// iPhone 定位状态
-private struct LocationRow: View {
-    @ObservedObject var location: LocationProvider
-
+private struct HomeView: View {
     var body: some View {
-        LabeledContent("定位", value: location.status)
+        ScrollView {
+            VStack(spacing: 16) {
+                NavigationLink(value: Bridge.Mode.real) {
+                    ModeCard(
+                        title: "真实模式",
+                        detail: "真正出门导航时用。只用真的 ESP32 和 iPhone 的真实 GPS，不能模拟。",
+                        systemImage: "figure.walk",
+                        tint: .green
+                    )
+                }
+                NavigationLink(value: Bridge.Mode.test) {
+                    ModeCard(
+                        title: "测试模式",
+                        detail: "开发和调试用。可以模拟 ESP32、手动输入目的地、使用模拟器或 Xcode 的模拟位置，查看详细记录。",
+                        systemImage: "wrench.and.screwdriver",
+                        tint: .orange
+                    )
+                }
+            }
+            .buttonStyle(.plain)  // 不要把卡片里的文字染成链接的蓝色
+            .padding()
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("NavAid")
     }
 }
 
-/// 蓝牙状态（单独一个视图，才能跟着 BLEManager 的变化刷新）
-private struct DeviceSection: View {
-    @ObservedObject var ble: BLEManager
+private struct ModeCard: View {
+    let title: String
+    let detail: String
+    let systemImage: String
+    let tint: Color
 
     var body: some View {
-        Section("ESP32") {
-            HStack {
-                Image(systemName: ble.isReady ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right")
-                    .foregroundStyle(ble.isReady ? .green : .orange)
-                    .accessibilityHidden(true)
-                Text(ble.status)
+        HStack(alignment: .top, spacing: 16) {
+            Image(systemName: systemImage)
+                .font(.system(size: 32, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 48)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.title2.bold())
+                    .foregroundStyle(.primary)
+                Text(detail)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
             }
-            Button("重新连接") { ble.reconnect() }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 20).fill(Color(.secondarySystemGroupedBackground)))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(tint.opacity(0.4), lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 }
 

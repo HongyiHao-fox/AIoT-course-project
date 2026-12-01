@@ -39,6 +39,13 @@ final class Bridge: ObservableObject {
     @Published private(set) var simulating = false
     @Published private(set) var log: [LogEntry] = []
 
+    enum Mode: String, Hashable {
+        case real, test
+    }
+
+    /// 当前模式；nil = 还在首页，没有选
+    @Published private(set) var mode: Mode?
+
     private var framer = LineFramer()
     private var audio = AudioCollector()
     private var fakeDevice: FakeDevice?
@@ -65,14 +72,27 @@ final class Bridge: ObservableObject {
         ble.onTX = { [weak self] chunk in self?.receiveTX(chunk) }
         ble.onAudio = { [weak self] chunk in self?.receiveAudio(chunk) }
         ble.onReadyChange = { [weak self] ready in
-            if ready { self?.framer.reset() }
-            self?.addLog(ready ? "ESP32 已连接" : "ESP32 已断开")
+            guard let self else { return }
+            self.addLog(ready ? "ESP32 已连接" : "ESP32 已断开")
+            if ready {
+                self.framer.reset()
+                // 真的 ESP32 连上了，就不再模拟
+                if self.simulating {
+                    self.setSimulation(false)
+                    self.addLog("检测到真的 ESP32，已自动关闭模拟")
+                }
+            }
         }
         location.onLocation = { [weak self] fix in self?.receivePhoneLocation(fix) }
         if usesPhoneGPS {
             location.start()
         }
-        if UserDefaults.standard.bool(forKey: Self.simulateKey) {
+        // 模拟开关不跨启动保存：每次打开 App 默认用真的 ESP32。
+        // 只有用启动参数 -simulateDevice YES 启动时才自动模拟（模拟器测试用）。
+        let launchedForSimulation = ProcessInfo.processInfo.arguments.contains("-" + Self.simulateKey)
+            && UserDefaults.standard.bool(forKey: Self.simulateKey)
+        UserDefaults.standard.removeObject(forKey: Self.simulateKey)  // 清掉旧版本保存的"开"
+        if launchedForSimulation {
             setSimulation(true)
         }
     }
@@ -97,7 +117,9 @@ final class Bridge: ObservableObject {
             "lat": (fix.coordinate.latitude * 1e6).rounded() / 1e6,
             "lng": (fix.coordinate.longitude * 1e6).rounded() / 1e6,
             "acc": Int(fix.horizontalAccuracy.rounded()),
-            "src": LocationProvider.isSimulator ? "simulator" : "phone",
+            "src": LocationProvider.isSimulator
+                ? "simulator"
+                : (LocationProvider.isSimulated(fix) ? "simulated" : "phone"),
         ]
         handleGPS(message, line: DeviceMessage.encode(message).dropLast())
     }
@@ -164,8 +186,35 @@ final class Bridge: ObservableObject {
 
     // MARK: - 来自界面的操作
 
+    /// 进入真实模式 / 测试模式
+    func enter(_ newMode: Mode) {
+        mode = newMode
+        switch newMode {
+        case .real:
+            // 真实模式：不模拟 ESP32，只用 iPhone 的真实 GPS
+            setSimulation(false)
+            location.allowSimulated = false
+            if usesPhoneGPS {
+                location.start()
+            } else {
+                setLocationSource(phone: true)
+            }
+            addLog("进入真实模式：只用真的 ESP32 和真实 GPS")
+        case .test:
+            location.allowSimulated = true
+            addLog("进入测试模式")
+        }
+    }
+
+    /// 回到首页
+    func leaveMode() {
+        setSimulation(false)
+        mode = nil
+    }
+
     /// 不用 ESP32 录音，直接输入目的地（测试用）
     func sendTestDestination(_ text: String) {
+        guard mode != .real else { return }
         let line = DeviceMessage.encode(["t": "dest_text", "text": text])
         addLog("测试目的地：\(text)")
         relay { try await $0.sendMessage(line) }
@@ -183,7 +232,7 @@ final class Bridge: ObservableObject {
 
     /// 打开 / 关闭模拟 ESP32（在模拟器里或没有硬件时测试）
     func setSimulation(_ on: Bool) {
-        guard on != simulating else { return }
+        guard on != simulating, !(on && mode == .real) else { return }
         simulating = on
         if on {
             let device = FakeDevice(bridge: self)
@@ -230,11 +279,9 @@ final class Bridge: ObservableObject {
     }
 
     private func sendToDevice(_ message: [String: Any]) {
-        if let fakeDevice {
-            fakeDevice.receive(message)
-        } else {
-            ble.send(DeviceMessage.encode(message))
-        }
+        // 真的 ESP32 连着就发给它（没连上时 send 什么都不做）；模拟时也记到日志里
+        ble.send(DeviceMessage.encode(message))
+        fakeDevice?.receive(message)
     }
 
     /// 在界面上显示云端回复

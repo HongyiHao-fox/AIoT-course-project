@@ -15,17 +15,40 @@ from faster_whisper import WhisperModel
 MODEL_NAME = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
 
 
+def has_mps():
+    """这台电脑能不能用苹果芯片的 GPU（MPS）"""
+    import ctranslate2
+
+    try:
+        return bool(ctranslate2.get_supported_compute_types("mps"))
+    except Exception:
+        return False
+
+
+def pick_device():
+    """自动选设备：NVIDIA 显卡（cuda）→ 苹果芯片（mps）→ CPU"""
+    import ctranslate2
+
+    if ctranslate2.get_cuda_device_count() > 0:
+        return "cuda"
+    if has_mps():
+        return "mps"
+    return "cpu"
+
+
 def load_model(device="auto"):
-    if device in ("auto", "mps"):
-        try:
-            return WhisperModel(MODEL_NAME, device="mps", compute_type="float16"), "mps"
-        except Exception as e:
-            if device == "mps":
-                raise
-            print(f"[asr] MPS 不可用，改用 CPU：{e}")
-    if device == "cuda":
-        return WhisperModel(MODEL_NAME, device="cuda", compute_type="float16"), "cuda"
-    return WhisperModel(MODEL_NAME, device="cpu", compute_type="int8"), "cpu"
+    if device == "auto":
+        device = pick_device()
+        if device == "cpu":
+            print("[asr] 这台电脑没有可用的 GPU（NVIDIA 显卡或苹果芯片），用 CPU 识别语音，会慢一些，但结果一样")
+    compute_type = "int8" if device == "cpu" else "float16"
+    try:
+        return WhisperModel(MODEL_NAME, device=device, compute_type=compute_type), device
+    except Exception as e:
+        if device == "cpu":
+            raise
+        print(f"[asr] {device} 用不了，改用 CPU（会慢一些，但结果一样）：{e}")
+        return WhisperModel(MODEL_NAME, device="cpu", compute_type="int8"), "cpu"
 
 
 def transcribe(model, audio_path, language=None):
