@@ -7,7 +7,6 @@ nonisolated struct Obstacle: Identifiable, Sendable {
     let label: String
     let name: String
     let confidence: Float
-    // 在图片里的位置（0~1，左上角是原点）
     let box: CGRect
 
     var position: String {
@@ -62,7 +61,7 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
-                    continuation.resume(returning: try self.run(image))
+                    continuation.resume(returning: try self.run(VNImageRequestHandler(cgImage: image, options: [:])))
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -70,10 +69,15 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
         }
     }
 
-    private func run(_ image: CGImage) throws -> Detection {
+    // iPhone 摄像头的实时画面：在调用的线程上等结果
+    func detectNow(_ pixelBuffer: CVPixelBuffer) throws -> Detection {
+        try queue.sync { try run(VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])) }
+    }
+
+    private func run(_ handler: VNImageRequestHandler) throws -> Detection {
         let start = Date()
         let request = try loadRequest()
-        try VNImageRequestHandler(cgImage: image, orientation: .up, options: [:]).perform([request])
+        try handler.perform([request])
         guard let output = (request.results?.first as? VNCoreMLFeatureValueObservation)?.featureValue.multiArrayValue
         else { throw DetectorError.badOutput }
         return Detection(obstacles: Self.parse(output), milliseconds: Date().timeIntervalSince(start) * 1000)

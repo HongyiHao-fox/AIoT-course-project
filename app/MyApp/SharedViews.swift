@@ -77,7 +77,7 @@ struct CameraSection: View {
     }
 }
 
-private struct ObstacleBoxes: View {
+struct ObstacleBoxes: View {
     let obstacles: [Obstacle]
 
     var body: some View {

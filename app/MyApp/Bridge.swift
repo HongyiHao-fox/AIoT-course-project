@@ -319,6 +319,10 @@ final class Bridge: ObservableObject {
     }
 
     /// 模拟设备：再按一次按键，重新发送录音
+    func sendObstaclesToDevice(_ obstacles: [Obstacle]) {
+        sendToDevice(Self.obstacleMessage(obstacles))
+    }
+
     func sendSimulatedImage() {
         fakeDevice?.sendTestImage()
     }

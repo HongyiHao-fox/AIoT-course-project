@@ -12,8 +12,7 @@ final class FakeDevice {
     }
 
     func start() {
-        // 2 秒后模拟用户按下按键，说 "Take me to the Butler Library"
-        // 再过 2 秒模拟摄像头拍一张照片
+
         pending = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             if Task.isCancelled { return }
@@ -56,7 +55,6 @@ final class FakeDevice {
         sendLine(["t": "audio_end"])
     }
 
-    /// iPhone 发给 ESP32 的消息（真设备会用蜂鸣器 / 扬声器提示，这里记到日志里）
     func receive(_ message: [String: Any]) {
         if message["t"] as? String == "nav" {
             // 导航指令每 2 秒一条，状态和下一步没变就不重复记
