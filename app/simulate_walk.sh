@@ -1,12 +1,3 @@
-#!/bin/zsh
-# 只在 iOS 模拟器里用：模拟器没有真的 GPS，这个脚本让"iPhone 的位置"
-# 沿着 Google 给的真实步行路线移动：116th St & Broadway → 左转下台阶 → W 114th St（Butler Library）。
-# 真 iPhone 不需要它，直接拿着手机走就行。
-#
-# 用法：  ./app/simulate_walk.sh          正常步行速度（1.4 米/秒，约 3 分钟走完）
-#        ./app/simulate_walk.sh 4        快一点（4 米/秒）
-#        ./app/simulate_walk.sh stop     停止，回到不动的位置
-
 if [[ "$1" == "stop" ]]; then
   xcrun simctl location booted clear
   echo "已停止模拟位置"

@@ -47,7 +47,7 @@ struct ContentView: View {
                 }
 
                 Section {
-                    TextField("http://127.0.0.1:8000", text: $serverURL)
+                    TextField("点这里填服务器地址（必填）", text: $serverURL)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

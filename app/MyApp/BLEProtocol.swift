@@ -12,7 +12,6 @@ enum NavAidBLE {
     static let rxUUID = "B1563454-43C7-4E07-AC64-5E5B8706901C"
 }
 
-/// 蓝牙一次只能传一百多个字节，把收到的数据块拼回一行一行的 JSON
 struct LineFramer {
     private var buffer = Data()
     var maxLineBytes = 8192

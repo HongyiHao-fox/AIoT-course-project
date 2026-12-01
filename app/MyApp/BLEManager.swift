@@ -2,7 +2,6 @@ import Combine
 import CoreBluetooth
 import Foundation
 
-/// 负责和 ESP32 的蓝牙连接：搜索、连接、断线重连、收发数据
 final class BLEManager: NSObject, ObservableObject {
     @Published private(set) var status = "正在启动蓝牙…"
     @Published private(set) var isReady = false

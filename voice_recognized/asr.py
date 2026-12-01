@@ -3,6 +3,7 @@ from pathlib import Path
 
 SOURCE_DIR = Path(__file__).parent
 import json
+import os
 import time
 import warnings
 
@@ -10,7 +11,8 @@ warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 from faster_whisper import WhisperModel
 
-MODEL_NAME = "large-v3-turbo"
+# 可以用环境变量换模型，例如 WHISPER_MODEL=small（更快，但地名识别差一些）
+MODEL_NAME = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
 
 
 def load_model(device="auto"):

@@ -1,0 +1,10 @@
+# 部署到 Cloud Run 时只上传网站需要的文件。
+# API Key（api.txt）、iPhone App、固件、测试录音等都不上传。
+/*
+!/Dockerfile
+!/server/
+!/voice_recognized/
+/voice_recognized/api.txt
+/voice_recognized/test.m4a
+**/__pycache__/
+**/test_*.py

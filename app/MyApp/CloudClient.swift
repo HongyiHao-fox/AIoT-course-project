@@ -57,10 +57,18 @@ struct CloudClient {
         if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         if !token.isEmpty { request.setValue(token, forHTTPHeaderField: "X-Device-Token") }
         let (data, response): (Data, URLResponse)
-        if let body {
-            (data, response) = try await URLSession.shared.upload(for: request, from: body)
-        } else {
-            (data, response) = try await URLSession.shared.data(for: request)
+        do {
+            if let body {
+                (data, response) = try await URLSession.shared.upload(for: request, from: body)
+            } else {
+                (data, response) = try await URLSession.shared.data(for: request)
+            }
+        } catch let error as URLError where url.scheme == "https" && [
+            .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+            .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .cannotConnectToHost,
+        ].contains(error.code) {
+            // 电脑上的测试服务器只支持 http，写成 https 会连不上
+            throw CloudError(message: "连不上：如果服务器在你的电脑上，请把地址里的 https:// 改成 http://")
         }
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }

@@ -2,9 +2,6 @@ import Combine
 import CoreLocation
 import Foundation
 
-/// iPhone 的定位，和 Apple 地图导航一样：锁屏后也继续定位。
-/// - 真 iPhone：只用真实 GPS（Xcode 模拟出来的位置不用）
-/// - 模拟器：模拟器没有 GPS，用模拟器的位置（Features > Location，或 app/simulate_walk.sh）
 final class LocationProvider: NSObject, ObservableObject {
     #if targetEnvironment(simulator)
     static let isSimulator = true
@@ -90,7 +87,7 @@ extension LocationProvider: CLLocationManagerDelegate {
         let accuracy = location.horizontalAccuracy
 
         if manager.accuracyAuthorization == .reducedAccuracy {
-            status = "“精确位置”已关闭：设置 > 隐私与安全性 > 定位服务 > MyApp > 精确位置"
+            status = "“精确位置”已关闭：设置 > 隐私与安全性 > 定位服务 > NavAid > 精确位置"
             return
         }
         if -location.timestamp.timeIntervalSinceNow > Self.maxAgeS {

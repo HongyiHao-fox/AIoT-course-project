@@ -1,8 +1,5 @@
 import Foundation
 
-/// 模拟 ESP32 的按键和麦克风：没有硬件（例如在模拟器里）时测试整条流程。
-/// 位置不模拟，用 iPhone 自己的 GPS。
-/// 录音也拆成 180 字节一块，走的是和真蓝牙完全一样的处理路径。
 final class FakeDevice {
     private let chunkSize = 180
 
