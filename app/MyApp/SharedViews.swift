@@ -4,6 +4,7 @@ import SwiftUI
 
 struct DeviceSection: View {
     @ObservedObject var ble: BLEManager
+    @State private var showPicker = false
 
     var body: some View {
         Section {
@@ -13,13 +14,90 @@ struct DeviceSection: View {
                     .accessibilityHidden(true)
                 Text(ble.status)
             }
-            Button("重新连接") { ble.reconnect() }
+            HandOverButtons(ble: ble)
+            Button(ble.chosenID == nil ? "选择设备" : "换一台设备（现在：\(ble.chosenName ?? "")）") { showPicker = true }
         } header: {
             Text("ESP32")
         } footer: {
             if !ble.isReady {
                 Text("App 只连接按 docs/ble_protocol.md 广播 NavAid 蓝牙服务的 ESP32。不用在 iPhone 的蓝牙设置里配对。")
             }
+        }
+        .sheet(isPresented: $showPicker) { DevicePickerView(ble: ble) }
+    }
+}
+
+// 一块 ESP32 同时只能连一台手机：断开后不自动重连，队友的手机才能连上
+struct HandOverButtons: View {
+    @ObservedObject var ble: BLEManager
+
+    var body: some View {
+        if ble.paused {
+            Button("连接 ESP32") { ble.resume() }
+        } else {
+            Button("断开（让给队友用）") { ble.release() }
+            if !ble.isReady {
+                Button("重新连接") { ble.reconnect() }
+            }
+        }
+    }
+}
+
+struct DevicePickerView: View {
+    @ObservedObject var ble: BLEManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if ble.nearby.isEmpty {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text("正在搜索附近的 ESP32…").foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(ble.nearby.sorted { $0.rssi > $1.rssi }) { device in
+                        Button {
+                            ble.choose(device)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(device.name).foregroundStyle(.primary)
+                                    Text("信号\(device.signal)（\(device.rssi) dBm）")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if device.id == ble.chosenID {
+                                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                                }
+                            }
+                        }
+                        .accessibilityLabel("\(device.name)，信号\(device.signal)\(device.id == ble.chosenID ? "，已选择" : "")")
+                    }
+                } header: {
+                    Text("附近的设备")
+                } footer: {
+                    Text("把你自己的 ESP32 拿到手机旁边，信号最强的通常就是它。选好以后，这台 iPhone 只会自动连接这一块，不会连到队友的板子上。")
+                }
+
+                if ble.chosenID != nil {
+                    Section {
+                        Button("忘记这台设备", role: .destructive) { ble.forget() }
+                    }
+                }
+            }
+            .navigationTitle("选择 ESP32")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear { ble.startBrowsing() }
+            .onDisappear { ble.stopBrowsing() }
         }
     }
 }

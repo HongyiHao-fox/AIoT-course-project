@@ -120,7 +120,12 @@ void setup() {
   Serial.begin(115200);
   if (USE_BUTTON) pinMode(BUTTON_PIN, INPUT);  // GPIO38 只能输入，没有内部上拉
 
-  BLEDevice::init("NavAid");
+  // 每块板子名字不同（NavAid- + 芯片地址后 4 位），队友在 App 里能分清哪块是自己的
+  uint64_t mac = ESP.getEfuseMac();
+  char deviceName[16];
+  snprintf(deviceName, sizeof deviceName, "NavAid-%04X", (unsigned)((mac >> 32) & 0xFFFF));
+  BLEDevice::init(deviceName);
+  Serial.printf("[ble] 设备名：%s\n", deviceName);
   BLEDevice::setMTU(517);
   BLEServer *server = BLEDevice::createServer();
   server->setCallbacks(new ServerCallbacks());
@@ -145,7 +150,7 @@ void setup() {
   adv->setMaxPreferred(0x12);
   BLEDevice::startAdvertising();
 
-  Serial.println("[ble] 正在广播 NavAid，打开 iPhone App 连接");
+  Serial.println("[ble] 正在广播，打开 iPhone App，在「选择设备」里选这个名字");
   Serial.println("按 SW38 按键或在串口输入 a：发送测试录音");
   Serial.println("在串口输入 p：发送测试照片");
 }

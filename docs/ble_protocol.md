@@ -22,7 +22,7 @@ The ESP32 is the BLE **peripheral** (GATT server). The iPhone connects to it.
 | IMAGE: camera JPEG | `D76F0B2A-B88F-42E8-9B21-169587F99864` | ESP32 → iPhone | notify |
 | RX: JSON messages | `B1563454-43C7-4E07-AC64-5E5B8706901C` | iPhone → ESP32 | write, write without response |
 
-- Advertise the name `NavAid`.
+- Give **each board its own name**, for example `NavAid-` plus the last 4 hex digits of the chip's MAC address (`NavAid-3F2A`). Several teammates may test near each other. Each person picks their own board once in the app ("选择设备", choose device), and from then on their iPhone only connects to that board.
 - Put the **service UUID in the advertising packet**, not only in the scan response. The iPhone app can only find the device in the background by this UUID. With the Arduino BLE library, `addServiceUUID()` + `setScanResponse(true)` does this (the name then moves to the scan response).
 
 ## Message format

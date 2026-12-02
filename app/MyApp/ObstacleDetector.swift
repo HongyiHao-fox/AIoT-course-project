@@ -24,12 +24,10 @@ nonisolated struct Obstacle: Identifiable, Sendable {
 }
 
 nonisolated final class ObstacleDetector: @unchecked Sendable {
-    // app/export_yolo.py 导出的 Core ML 模型，Xcode 编译后是 yolo26s.mlmodelc
     static let modelName = "yolo26s"
     static let inputSize: Double = 640
     static let minConfidence: Float = 0.35
 
-    // 和走路有关的 COCO 类别：编号 → (英文, 中文)
     static let classes: [Int: (label: String, name: String)] = [
         0: ("person", "行人"), 1: ("bicycle", "自行车"), 2: ("car", "汽车"), 3: ("motorcycle", "摩托车"),
         5: ("bus", "公交车"), 7: ("truck", "卡车"), 9: ("traffic light", "红绿灯"), 10: ("fire hydrant", "消防栓"),
