@@ -1,0 +1,159 @@
+"""NavAid BLE 服务，支持换行分隔的 JSON 和 16 位 PCM 通知。"""
+
+import json
+import time
+
+from navigation import print_navigation
+
+SERVICE = "ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4"
+TX = "81E9E9B4-88EE-46F0-BB3F-BB276BBB7939"
+AUDIO = "72AF6DDF-3A78-489A-8D63-D5432587E214"
+RX = "B1563454-43C7-4E07-AC64-5E5B8706901C"
+
+IRQ_CONNECT = 1
+IRQ_DISCONNECT = 2
+IRQ_WRITE = 3
+IRQ_MTU_EXCHANGED = 21
+
+RX_BUFFER_BYTES = 4096
+RX_LIMIT = 32 * 1024
+MAX_NOTIFY = 180
+CHUNK_DELAY_MS = 5
+
+
+def _print_received(message):
+    if isinstance(message, dict) and ("route" in message or
+                                      ("status" in message and "t" not in message)):
+        try:
+            print_navigation(message)
+        except (AttributeError, KeyError, TypeError) as error:
+            print("收到的导航 JSON 字段无效", error)
+    else:
+        print("收到 BLE JSON", message)
+
+
+class NavAidBLE:
+    def __init__(self, on_navigation=None, *, rx_limit=RX_LIMIT):
+        if rx_limit <= 0:
+            raise ValueError("rx_limit 必须大于 0")
+
+        import bluetooth
+
+        self.on_navigation = _print_received if on_navigation is None else on_navigation
+        self.rx_limit = rx_limit
+        self.conn = None
+        self.session = 0
+        self.mtu = 23
+        self.rx_line = bytearray()
+
+        self.ble = bluetooth.BLE()
+        self.ble.active(True)
+        try:
+            self.ble.config(gap_name="NavAid", mtu=185)
+
+            characteristics = (
+                (bluetooth.UUID(TX), bluetooth.FLAG_NOTIFY),
+                (bluetooth.UUID(AUDIO), bluetooth.FLAG_NOTIFY),
+                (bluetooth.UUID(RX), bluetooth.FLAG_WRITE | bluetooth.FLAG_WRITE_NO_RESPONSE),
+            )
+            ((self.tx, self.audio, self.rx),) = self.ble.gatts_register_services(
+                ((bluetooth.UUID(SERVICE), characteristics),)
+            )
+
+            # 连续写入时先追加。gatts_read() 读出并清空这一级缓冲。
+            self.ble.gatts_set_buffer(self.rx, RX_BUFFER_BYTES, True)
+
+            # 主广播包共 29 字节。0x07 表示完整的 128 位服务 UUID 列表。
+            self.adv = (
+                b"\x02\x01\x06"
+                + b"\x11\x07" + bytes(bluetooth.UUID(SERVICE))
+                + b"\x07\x09NavAid"
+            )
+            self.ble.irq(self._irq)
+            self._advertise()
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        """停止广播、断开连接并释放 BLE。"""
+        self.conn = None
+        self.rx_line = bytearray()
+        self.ble.irq(None)
+        self.ble.active(False)
+
+    def _advertise(self):
+        self.ble.gap_advertise(100_000, adv_data=self.adv)
+        print("NavAid 正在广播，请打开 iPhone App")
+
+    def _irq(self, event, data):
+        if event == IRQ_CONNECT:
+            self.conn = data[0]
+            self.session += 1
+            self.mtu = 23
+            self.rx_line = bytearray()
+            print("iPhone 已连接")
+
+        elif event == IRQ_DISCONNECT and data[0] == self.conn:
+            self.conn = None
+            self.rx_line = bytearray()
+            self.ble.gatts_read(self.rx)
+            self._advertise()
+
+        elif event == IRQ_MTU_EXCHANGED and data[0] == self.conn:
+            self.mtu = data[1]
+            print("协商后的 MTU:", self.mtu)
+
+        elif event == IRQ_WRITE:
+            conn, handle = data
+            if conn == self.conn and handle == self.rx:
+                self._receive(self.ble.gatts_read(self.rx))
+
+    def _receive(self, chunk):
+        # 先按字节拼，整行到齐后再解码。中文字符可以跨包。
+        parts = chunk.split(b"\n")
+        for index, part in enumerate(parts):
+            if self.rx_line is not None:
+                if len(self.rx_line) + len(part) <= self.rx_limit:
+                    self.rx_line.extend(part)
+                else:
+                    print("RX 单条消息超过", self.rx_limit, "字节，跳过该行")
+                    self.rx_line = None
+
+            if index < len(parts) - 1:
+                line = self.rx_line
+                self.rx_line = bytearray()
+                if line:
+                    try:
+                        message = json.loads(bytes(line).decode("utf-8"))
+                    except ValueError:
+                        print("RX 收到无效的 UTF-8 JSON")
+                        continue
+                    self.on_navigation(message)
+
+    def _send(self, handle, payload, alignment=1):
+        conn = self.conn
+        session = self.session
+        if conn is None:
+            raise OSError("iPhone 尚未连接")
+
+        # MTU 默认 23，因此协商前每包最多 20 字节。
+        size = min(MAX_NOTIFY, self.mtu - 3)
+        size -= size % alignment
+        view = memoryview(payload)
+
+        for offset in range(0, len(view), size):
+            if self.conn != conn or self.session != session:
+                raise OSError("发送过程中连接已断开")
+            self.ble.gatts_notify(conn, handle, view[offset:offset + size])
+            time.sleep_ms(CHUNK_DELAY_MS)
+
+    def send_json(self, message):
+        payload = json.dumps(message).encode("utf-8") + b"\n"
+        self._send(self.tx, payload)
+
+    def send_pcm(self, pcm):
+        # 每个 16 位样本占两个字节。PCM 原样发送，不加换行。
+        if len(pcm) % 2:
+            raise ValueError("PCM 缺少半个 16 位样本")
+        self._send(self.audio, pcm, alignment=2)
