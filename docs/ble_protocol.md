@@ -139,10 +139,6 @@ ESP32                         iPhone                        cloud
 
 ## Testing without the real firmware
 
-`firmware/ble_test/ble_test.ino` implements this protocol on an Adafruit ESP32 Feather V2:
+Open the iPhone app's **测试模式** (Test mode) and turn on **模拟 ESP32 按键和录音** (simulate ESP32 button and recording). The app then pretends to be the ESP32: it sends a test recording and a test photo through the same code path as real Bluetooth, so you can check the whole flow without any hardware.
 
-- It sends a fake GPS walk from 116th St & Broadway to Butler Library.
-- It sends a test recording when you press SW38 or type `a` in the serial monitor.
-- It prints every message it receives.
-
-Run `firmware/ble_test/make_test_audio.py` first to create `test_audio.h`.
+The ESP32 firmware itself is in `esp32_file/`.
