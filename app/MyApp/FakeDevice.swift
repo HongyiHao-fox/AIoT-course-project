@@ -12,12 +12,29 @@ final class FakeDevice {
     }
 
     func start() {
-        // 2 秒后模拟用户按下按键，说 "Take me to the Butler Library"
+
         pending = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             if Task.isCancelled { return }
             self?.sendRecording()
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled { return }
+            self?.sendTestImage()
         }
+    }
+
+    func sendTestImage() {
+        guard let url = Bundle.main.url(forResource: "test_image", withExtension: "jpg"),
+              let jpeg = try? Data(contentsOf: url) else {
+            bridge?.addLog("找不到 test_image.jpg，无法模拟拍照")
+            return
+        }
+        bridge?.addLog("模拟拍照：发送测试图片")
+        sendLine(["t": "img_start", "bytes": jpeg.count])
+        for offset in stride(from: 0, to: jpeg.count, by: chunkSize) {
+            bridge?.receiveImage(jpeg.subdata(in: offset..<min(offset + chunkSize, jpeg.count)))
+        }
+        sendLine(["t": "img_end"])
     }
 
     func stop() {
@@ -38,7 +55,6 @@ final class FakeDevice {
         sendLine(["t": "audio_end"])
     }
 
-    /// iPhone 发给 ESP32 的消息（真设备会用蜂鸣器 / 扬声器提示，这里记到日志里）
     func receive(_ message: [String: Any]) {
         if message["t"] as? String == "nav" {
             // 导航指令每 2 秒一条，状态和下一步没变就不重复记

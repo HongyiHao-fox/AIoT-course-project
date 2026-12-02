@@ -4,6 +4,7 @@ import SwiftUI
 
 struct DeviceSection: View {
     @ObservedObject var ble: BLEManager
+    @State private var showPicker = false
 
     var body: some View {
         Section {
@@ -13,13 +14,90 @@ struct DeviceSection: View {
                     .accessibilityHidden(true)
                 Text(ble.status)
             }
-            Button("重新连接") { ble.reconnect() }
+            HandOverButtons(ble: ble)
+            Button(ble.chosenID == nil ? "选择设备" : "换一台设备（现在：\(ble.chosenName ?? "")）") { showPicker = true }
         } header: {
             Text("ESP32")
         } footer: {
             if !ble.isReady {
                 Text("App 只连接按 docs/ble_protocol.md 广播 NavAid 蓝牙服务的 ESP32。不用在 iPhone 的蓝牙设置里配对。")
             }
+        }
+        .sheet(isPresented: $showPicker) { DevicePickerView(ble: ble) }
+    }
+}
+
+// 一块 ESP32 同时只能连一台手机：断开后不自动重连，队友的手机才能连上
+struct HandOverButtons: View {
+    @ObservedObject var ble: BLEManager
+
+    var body: some View {
+        if ble.paused {
+            Button("连接 ESP32") { ble.resume() }
+        } else {
+            Button("断开（让给队友用）") { ble.release() }
+            if !ble.isReady {
+                Button("重新连接") { ble.reconnect() }
+            }
+        }
+    }
+}
+
+struct DevicePickerView: View {
+    @ObservedObject var ble: BLEManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if ble.nearby.isEmpty {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text("正在搜索附近的 ESP32…").foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(ble.nearby.sorted { $0.rssi > $1.rssi }) { device in
+                        Button {
+                            ble.choose(device)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(device.name).foregroundStyle(.primary)
+                                    Text("信号\(device.signal)（\(device.rssi) dBm）")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if device.id == ble.chosenID {
+                                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                                }
+                            }
+                        }
+                        .accessibilityLabel("\(device.name)，信号\(device.signal)\(device.id == ble.chosenID ? "，已选择" : "")")
+                    }
+                } header: {
+                    Text("附近的设备")
+                } footer: {
+                    Text("把你自己的 ESP32 拿到手机旁边，信号最强的通常就是它。选好以后，这台 iPhone 只会自动连接这一块，不会连到队友的板子上。")
+                }
+
+                if ble.chosenID != nil {
+                    Section {
+                        Button("忘记这台设备", role: .destructive) { ble.forget() }
+                    }
+                }
+            }
+            .navigationTitle("选择 ESP32")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear { ble.startBrowsing() }
+            .onDisappear { ble.stopBrowsing() }
         }
     }
 }
@@ -41,6 +119,65 @@ struct NavigationInfoSection: View {
             LabeledContent("听到", value: bridge.heard)
             LabeledContent("目的地", value: bridge.destination)
             LabeledContent("指令", value: bridge.instruction)
+        }
+    }
+}
+
+struct CameraSection: View {
+    @ObservedObject var bridge: Bridge
+
+    var body: some View {
+        Section {
+            if let image = bridge.cameraImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .overlay { ObstacleBoxes(obstacles: bridge.obstacles) }
+                    .accessibilityHidden(true)
+            }
+            if bridge.cameraImage != nil && bridge.obstacles.isEmpty {
+                Text("没有发现障碍物").foregroundStyle(.secondary)
+            }
+            ForEach(bridge.obstacles.prefix(5)) { obstacle in
+                LabeledContent(
+                    obstacle.name,
+                    value: "\(obstacle.positionName) · \(Int(obstacle.confidence * 100))%"
+                )
+            }
+            Text(bridge.cameraStatus)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("摄像头 · 障碍物")
+        } footer: {
+            Text("ESP32 拍的照片通过蓝牙传到 iPhone，在手机上用 YOLO 识别，结果发回 ESP32。")
+        }
+    }
+}
+
+struct ObstacleBoxes: View {
+    let obstacles: [Obstacle]
+
+    var body: some View {
+        GeometryReader { geometry in
+            ForEach(obstacles) { obstacle in
+                let rect = CGRect(
+                    x: obstacle.box.minX * geometry.size.width,
+                    y: obstacle.box.minY * geometry.size.height,
+                    width: obstacle.box.width * geometry.size.width,
+                    height: obstacle.box.height * geometry.size.height
+                )
+                ZStack(alignment: .topLeading) {
+                    Rectangle().stroke(Color.red, lineWidth: 2)
+                    Text(obstacle.name)
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3)
+                        .background(Color.red)
+                }
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+            }
         }
     }
 }

@@ -1,0 +1,121 @@
+import CoreML
+import Foundation
+import Vision
+
+nonisolated struct Obstacle: Identifiable, Sendable {
+    let id = UUID()
+    let label: String
+    let name: String
+    let confidence: Float
+    let box: CGRect
+
+    var position: String {
+        box.midX < 0.4 ? "left" : (box.midX > 0.6 ? "right" : "center")
+    }
+
+    var positionName: String {
+        ["left": "左", "center": "中", "right": "右"][position] ?? ""
+    }
+
+    // 框占画面的比例：越大一般越近
+    var area: Double {
+        Double(box.width * box.height)
+    }
+}
+
+nonisolated final class ObstacleDetector: @unchecked Sendable {
+    static let modelName = "yolo26s"
+    static let inputSize: Double = 640
+    static let minConfidence: Float = 0.35
+
+    static let classes: [Int: (label: String, name: String)] = [
+        0: ("person", "行人"), 1: ("bicycle", "自行车"), 2: ("car", "汽车"), 3: ("motorcycle", "摩托车"),
+        5: ("bus", "公交车"), 7: ("truck", "卡车"), 9: ("traffic light", "红绿灯"), 10: ("fire hydrant", "消防栓"),
+        11: ("stop sign", "停车标志"), 12: ("parking meter", "停车计费器"), 13: ("bench", "长椅"), 16: ("dog", "狗"),
+        25: ("umbrella", "雨伞"), 28: ("suitcase", "行李箱"), 56: ("chair", "椅子"), 58: ("potted plant", "盆栽"),
+    ]
+
+    struct Detection: Sendable {
+        let obstacles: [Obstacle]
+        let milliseconds: Double
+    }
+
+    enum DetectorError: LocalizedError {
+        case missingModel
+        case badOutput
+
+        var errorDescription: String? {
+            switch self {
+            case .missingModel: "App 里没有 YOLO 模型：先运行 python app/export_yolo.py，再重新编译"
+            case .badOutput: "YOLO 输出格式不对"
+            }
+        }
+    }
+
+    private let queue = DispatchQueue(label: "navaid.yolo")
+    private var request: VNCoreMLRequest?
+
+    func detect(_ image: CGImage) async throws -> Detection {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do {
+                    continuation.resume(returning: try self.run(VNImageRequestHandler(cgImage: image, options: [:])))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    // iPhone 摄像头的实时画面：在调用的线程上等结果
+    func detectNow(_ pixelBuffer: CVPixelBuffer) throws -> Detection {
+        try queue.sync { try run(VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])) }
+    }
+
+    private func run(_ handler: VNImageRequestHandler) throws -> Detection {
+        let start = Date()
+        let request = try loadRequest()
+        try handler.perform([request])
+        guard let output = (request.results?.first as? VNCoreMLFeatureValueObservation)?.featureValue.multiArrayValue
+        else { throw DetectorError.badOutput }
+        return Detection(obstacles: Self.parse(output), milliseconds: Date().timeIntervalSince(start) * 1000)
+    }
+
+    private func loadRequest() throws -> VNCoreMLRequest {
+        if let request { return request }
+        guard let url = Bundle.main.url(forResource: Self.modelName, withExtension: "mlmodelc") else {
+            throw DetectorError.missingModel
+        }
+        let config = MLModelConfiguration()
+        config.computeUnits = .all  // 能用神经网络引擎就用
+        let model = try VNCoreMLModel(for: MLModel(contentsOf: url, configuration: config))
+        let request = VNCoreMLRequest(model: model)
+        // 整张图拉伸成 640×640，输出坐标除以 640 就是在原图里的比例
+        request.imageCropAndScaleOption = .scaleFill
+        self.request = request
+        return request
+    }
+
+    // YOLO26 输出 [1, 300, 6]：x1, y1, x2, y2（以 640×640 为准）、置信度、类别编号
+    static func parse(_ output: MLMultiArray) -> [Obstacle] {
+        guard output.shape.count == 3, output.shape[2].intValue == 6 else { return [] }
+        func value(_ row: Int, _ column: Int) -> Double {
+            output[[0, NSNumber(value: row), NSNumber(value: column)]].doubleValue
+        }
+        var obstacles: [Obstacle] = []
+        for row in 0..<output.shape[1].intValue {
+            let score = Float(value(row, 4))
+            guard score >= minConfidence, let kind = classes[Int(value(row, 5))] else { continue }
+            let x1 = max(0, value(row, 0) / inputSize), y1 = max(0, value(row, 1) / inputSize)
+            let x2 = min(1, value(row, 2) / inputSize), y2 = min(1, value(row, 3) / inputSize)
+            guard x2 > x1, y2 > y1 else { continue }
+            obstacles.append(Obstacle(
+                label: kind.label,
+                name: kind.name,
+                confidence: score,
+                box: CGRect(x: x1, y: y1, width: x2 - x1, height: y2 - y1)
+            ))
+        }
+        return obstacles.sorted { $0.area > $1.area }
+    }
+}

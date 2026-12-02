@@ -5,6 +5,8 @@ struct TestModeView: View {
     @AppStorage(Bridge.locationSourceKey) private var locationSource = "phone"
     @State private var testDestination = ""
     @State private var showSettings = false
+    // 启动参数 -openPhoneCamera YES 直接打开（模拟器测试用）
+    @State private var showPhoneCamera = UserDefaults.standard.bool(forKey: "openPhoneCamera")
 
     var body: some View {
         Form {
@@ -33,9 +35,24 @@ struct TestModeView: View {
                 )
                 if bridge.simulating {
                     Button("模拟按键：重新发送录音") { bridge.resendSimulatedRecording() }
+                    Button("模拟拍照：发送测试图片") { bridge.sendSimulatedImage() }
                 }
             } footer: {
-                Text("没有 ESP32 时打开：App 假装 ESP32 的按键被按下，并发送测试录音（\"Take me to the Butler Library\"）。真的 ESP32 一连上就会自动关掉。")
+                Text("没有 ESP32 时打开：App 假装 ESP32 的按键被按下并发送测试录音（\"Take me to the Butler Library\"），再发送一张测试街景图片。真的 ESP32 一连上就会自动关掉。")
+            }
+
+            CameraSection(bridge: bridge)
+
+            Section {
+                Button {
+                    showPhoneCamera = true
+                } label: {
+                    Label("打开 iPhone 摄像头识别", systemImage: "camera.viewfinder")
+                }
+            } header: {
+                Text("iPhone 摄像头")
+            } footer: {
+                Text("不用 ESP32，直接用 iPhone 的后置摄像头实时识别行人、车辆等。竖着拿手机。连着 ESP32 时，结果也会每秒发给它一次。")
             }
 
             NavigationInfoSection(bridge: bridge)
@@ -69,6 +86,8 @@ struct TestModeView: View {
         .navigationTitle("测试模式")
         .toolbar { SettingsButton(isPresented: $showSettings) }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        // 用 sheet 而不是全屏：全屏会让测试模式页面"消失"，触发 leaveMode()
+        .sheet(isPresented: $showPhoneCamera) { PhoneCameraView() }
         .onAppear { bridge.enter(.test) }
         .onDisappear { bridge.leaveMode() }
     }

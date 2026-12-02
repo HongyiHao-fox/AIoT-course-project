@@ -11,6 +11,8 @@ struct RealModeView: View {
                 InstructionCard(bridge: bridge)
             }
 
+            CameraSection(bridge: bridge)
+
             Section {
                 DeviceStatusRow(ble: bridge.ble)
                 LocationRow(location: bridge.location)
@@ -63,6 +65,7 @@ private struct InstructionCard: View {
 
 private struct DeviceStatusRow: View {
     @ObservedObject var ble: BLEManager
+    @State private var showPicker = false
 
     var body: some View {
         HStack {
@@ -71,8 +74,8 @@ private struct DeviceStatusRow: View {
                 .accessibilityHidden(true)
             LabeledContent("ESP32", value: ble.status)
         }
-        if !ble.isReady {
-            Button("重新连接 ESP32") { ble.reconnect() }
-        }
+        HandOverButtons(ble: ble)
+        Button(ble.chosenID == nil ? "选择 ESP32" : "换一台 ESP32") { showPicker = true }
+            .sheet(isPresented: $showPicker) { DevicePickerView(ble: ble) }
     }
 }
