@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>用蓝牙连接导航设备（ESP32），接收 GPS 和录音，并把导航指令发回设备。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>连接局域网里的导航服务器（测试用）。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>测试模式里用 iPhone 摄像头实时识别前方的行人、车辆等障碍物。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用你的位置规划步行路线，并在走路时给出导航指令。</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>Navigation</key>
+		<string>步行导航需要精确位置，才能知道你什么时候该转弯。</string>
+	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+		<string>location</string>
+	</array>
+	<!-- 测试时服务器在电脑上，用的是 http。服务器换成 https 后可以删掉这一段 -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

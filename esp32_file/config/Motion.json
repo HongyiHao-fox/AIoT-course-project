@@ -1,0 +1,1 @@
+{"permanent_detection":false,"notify":true,"threshold_glitch":2,"stabilization_camera":8,"threshold_motion":3,"suspend_on_presence":true,"differences_detection":4,"mask":"","sensitivity":80,"activated":false,"max_motion_images":10,"notify_state":false,"light_compensation":false}
