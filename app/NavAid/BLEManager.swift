@@ -41,6 +41,12 @@ final class BLEManager: NSObject, ObservableObject {
     private var rx: CBCharacteristic?
     private var seen: [UUID: CBPeripheral] = [:]
     private var browsing = false
+    // 从什么时候开始没连上：超过一段时间还找不到原来的编号，就按名字认板子
+    private var lostSince: Date?
+    private var retryTimer: Timer?
+
+    private static let retrySeconds: TimeInterval = 10
+    private static let sameNameAfterSeconds: TimeInterval = 6
 
     override init() {
         let defaults = UserDefaults.standard
@@ -53,6 +59,10 @@ final class BLEManager: NSObject, ObservableObject {
             queue: .main,
             options: [CBCentralManagerOptionRestoreIdentifierKey: "NavAidCentral"]
         )
+        // iOS 的"等设备回来"请求偶尔会卡住：没连上时每 10 秒重新发起一次（App 在后台时计时器不运行）
+        retryTimer = Timer.scheduledTimer(withTimeInterval: Self.retrySeconds, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.retryIfStuck() }
+        }
     }
 
     func send(_ line: Data) {
@@ -74,6 +84,7 @@ final class BLEManager: NSObject, ObservableObject {
 
     func release() {
         paused = true
+        lostSince = nil
         disconnect()
         if !browsing {
             central.stopScan()
@@ -137,19 +148,31 @@ final class BLEManager: NSObject, ObservableObject {
 
     private func startScan() {
         guard central.state == .poweredOn, !paused else { return }
+        lostSince = lostSince ?? Date()
         if let chosenID {
             // 系统里可能已经连着（例如 App 刚被系统恢复）；也可以不扫描直接按编号连接
             if let known = central.retrieveConnectedPeripherals(withServices: [serviceID])
                 .first(where: { $0.identifier == chosenID })
                 ?? central.retrievePeripherals(withIdentifiers: [chosenID]).first {
                 connect(known)
-                return
             }
-            status = "正在搜索 \(chosenName ?? NavAidBLE.deviceName)…（如果队友的手机连着它，要等对方点「断开」）"
+            status = "正在找 \(chosenName ?? NavAidBLE.deviceName)…（如果队友的手机连着它，要等对方点「断开」）"
         } else {
             status = "正在搜索 ESP32…"
         }
+        // 同时扫描：找不到原来的编号时，还能按名字认出板子
         scan()
+    }
+
+    private func retryIfStuck() {
+        guard !paused, !isReady, central.state == .poweredOn else { return }
+        // 已经连上、正在读取服务，不要打断
+        if let peripheral, peripheral.state == .connected { return }
+        if let peripheral {
+            central.cancelPeripheralConnection(peripheral)
+        }
+        peripheral = nil
+        startScan()
     }
 
     private func scan() {
@@ -161,9 +184,6 @@ final class BLEManager: NSObject, ObservableObject {
     }
 
     private func connect(_ target: CBPeripheral) {
-        if !browsing {
-            central.stopScan()
-        }
         peripheral = target
         target.delegate = self
         status = "正在连接 \(chosenName ?? target.name ?? NavAidBLE.deviceName)…"
@@ -173,7 +193,14 @@ final class BLEManager: NSObject, ObservableObject {
     private func setReady(_ ready: Bool) {
         guard ready != isReady else { return }
         isReady = ready
-        if !ready { rx = nil }
+        if ready {
+            lostSince = nil
+            if !browsing {
+                central.stopScan()
+            }
+        } else {
+            rx = nil
+        }
         onReadyChange?(ready)
     }
 }
@@ -186,6 +213,7 @@ extension BLEManager: CBCentralManagerDelegate {
                 peripheral.discoverServices([serviceID])
             } else if let peripheral {
                 connect(peripheral)
+                scan()
             } else {
                 startScan()
             }
@@ -227,12 +255,18 @@ extension BLEManager: CBCentralManagerDelegate {
                 nearby.append(NearbyDevice(id: id, name: name, rssi: rssi))
             }
         }
-        guard !paused, self.peripheral == nil else { return }
+        guard !paused, !isReady else { return }
+        if let current = self.peripheral, current.state == .connected { return }
         if chosenID == nil {
             // 还没选过：自动用第一块找到的（只有一块 ESP32 时不用手动选）
             choose(NearbyDevice(id: id, name: name, rssi: rssi))
         } else if id == chosenID {
+            if let current = self.peripheral, current.identifier == id, current.state == .connecting { return }
             connect(peripheral)
+        } else if name == chosenName,
+                  let lostSince, Date().timeIntervalSince(lostSince) > Self.sameNameAfterSeconds {
+            // 一直找不到原来的编号，但有同名的板子：多半是同一块板子的蓝牙地址变了（例如重刷了固件）
+            choose(NearbyDevice(id: id, name: name, rssi: rssi))
         }
     }
 
@@ -242,6 +276,7 @@ extension BLEManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard self.peripheral?.identifier == peripheral.identifier else { return }
         status = "连接失败，重新搜索…"
         self.peripheral = nil
         startScan()
@@ -255,9 +290,11 @@ extension BLEManager: CBCentralManagerDelegate {
         // 是我们自己断开的（换了设备 / 忘记设备），不用重连
         guard !paused, peripheral.identifier == chosenID, self.peripheral?.identifier == peripheral.identifier else { return }
         setReady(false)
+        lostSince = lostSince ?? Date()
         status = "连接断开，等待 \(chosenName ?? NavAidBLE.deviceName) 回来…"
         // 不设超时的连接请求：设备回到范围内时 iOS 会自动连上（App 在后台也可以）
         central.connect(peripheral, options: nil)
+        scan()
     }
 }
 

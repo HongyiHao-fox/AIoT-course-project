@@ -1,20 +1,9 @@
-numpy>=1.24
-opencv-python>=4.8
-pillow>=10.0
-pyyaml>=6.0
+-r server/requirements.txt
 
-torch>=2.2
-torchvision>=0.17
-accelerate>=0.26 
+# 测试：pytest server voice_recognized
+pytest==9.1.1
+httpx==0.28.1
 
-ultralytics>=8.4.0
-transformers>=4.57.0
-
-openai>=1.0
-
-flask>=3.0
-fastapi>=0.100
-uvicorn>=0.26
-
-pytest>=8.0
-ruff>=0.5
+# 导出 iPhone App 的 YOLO 模型：python app/export_yolo.py
+ultralytics==8.4.123
+coremltools==9.0

@@ -9,7 +9,7 @@ from ultralytics import YOLO
 # 用法（在 AIoT 环境里，需要 coremltools）：python app/export_yolo.py
 # 模型文件约 18 MB，不提交到 git；队友 clone 以后运行一次这个脚本，再在 Xcode 里编译。
 MODEL = "yolo26s"
-TARGET = Path(__file__).resolve().parent / "MyApp" / f"{MODEL}.mlpackage"
+TARGET = Path(__file__).resolve().parent / "NavAid" / f"{MODEL}.mlpackage"
 
 
 def main():
