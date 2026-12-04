@@ -22,6 +22,9 @@ final class Bridge: ObservableObject {
     static let swapColorBytesKey = "swapColorBytes"
     /// 路线语音也在 iPhone 上播放（默认开）
     static let speakOnPhoneKey = "speakOnPhone"
+    /// 导航方式："phone" = iPhone 直接调用 Google（默认），"cloud" = 云端服务器
+    static let navigationModeKey = "navigationMode"
+    static let googleKeyKey = "googleMapsKey"
 
     private static let statusText = [
         "ok": "正常",
@@ -64,6 +67,12 @@ final class Bridge: ObservableObject {
     private var frameTimes: [Date] = []
     private var lastDetectMilliseconds: Double?
     private let speech = SpeechEngine()
+    private let localNav = LocalNavigator {
+        GoogleMapsClient(
+            apiKey: (UserDefaults.standard.string(forKey: Bridge.googleKeyKey) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
     private var announcer = RouteAnnouncer()
     private var speechQueue: [String] = []
     private var speechBusy = false
@@ -79,6 +88,10 @@ final class Bridge: ObservableObject {
     private var loggedIgnoredGPS = false
     /// GPS 最多每 2 秒上传一次
     private let gpsInterval: TimeInterval = 2
+
+    var usesPhoneNavigation: Bool {
+        (UserDefaults.standard.string(forKey: Self.navigationModeKey) ?? "phone") == "phone"
+    }
 
     private var usesPhoneGPS: Bool {
         (UserDefaults.standard.string(forKey: Self.locationSourceKey) ?? "phone") == "phone"
@@ -189,8 +202,10 @@ final class Bridge: ObservableObject {
         case "audio_end":
             finishAudio()
         default:
-            // 其他消息（以后的新传感器）原样交给云端处理
-            relay { try await $0.sendMessage(line) }
+            // 其他消息（例如超声波）：云端模式原样转发；本机模式先不处理
+            if !usesPhoneNavigation {
+                relay { try await $0.sendMessage(line) }
+            }
         }
     }
 
@@ -201,7 +216,15 @@ final class Bridge: ObservableObject {
         guard !gpsInFlight, Date().timeIntervalSince(lastGPSUpload) >= gpsInterval else { return }
         gpsInFlight = true
         lastGPSUpload = Date()
-        relay({ try await $0.sendMessage(line) }, done: { [weak self] in self?.gpsInFlight = false })
+        let done: () -> Void = { [weak self] in self?.gpsInFlight = false }
+        if usesPhoneNavigation, let lat = message["lat"] as? Double, let lng = (message["lng"] ?? message["lon"]) as? Double {
+            let accuracy = (message["acc"] as? NSNumber)?.doubleValue
+            navigateLocally({ try await $0.updateLocation(LatLng(lat: lat, lng: lng), accuracy: accuracy) }, done: done)
+        } else if usesPhoneNavigation {
+            done()
+        } else {
+            relay({ try await $0.sendMessage(line) }, done: done)
+        }
     }
 
     // VIDEO 特征收到的一包：拼满一帧就交给 YOLO
@@ -285,8 +308,12 @@ final class Bridge: ObservableObject {
         if let expected = clip.expectedBytes, expected != clip.receivedBytes {
             addLog("录音不完整：收到 \(clip.receivedBytes) / \(expected) 字节")
         }
-        addLog(String(format: "录音 %.1f 秒，正在上传识别…", clip.seconds))
-        relay { try await $0.sendAudio(wav: clip.wav) }
+        if usesPhoneNavigation {
+            addLog(String(format: "收到录音 %.1f 秒。本机模式还不能识别录音（下一步做）：请在测试模式里输入目的地，或在设置里切换到云端", clip.seconds))
+        } else {
+            addLog(String(format: "录音 %.1f 秒，正在上传识别…", clip.seconds))
+            relay { try await $0.sendAudio(wav: clip.wav) }
+        }
     }
 
     // MARK: - 来自界面的操作
@@ -322,10 +349,20 @@ final class Bridge: ObservableObject {
         guard mode != .real else { return }
         let line = DeviceMessage.encode(["t": "dest_text", "text": text])
         addLog("测试目的地：\(text)")
-        relay { try await $0.sendMessage(line) }
+        if usesPhoneNavigation {
+            navigateLocally { try await $0.setDestination(heard: text) }
+        } else {
+            relay { try await $0.sendMessage(line) }
+        }
     }
 
     func checkCloud() {
+        if usesPhoneNavigation {
+            let key = UserDefaults.standard.string(forKey: Self.googleKeyKey) ?? ""
+            cloudStatus = key.trimmingCharacters(in: .whitespaces).isEmpty
+                ? "还没填 Google API 密钥（设置里填写）" : "本机导航（Google）"
+            return
+        }
         Task {
             do {
                 cloudStatus = try await cloud.health()
@@ -373,18 +410,36 @@ final class Bridge: ObservableObject {
         done: (() -> Void)? = nil
     ) {
         let client = cloud
+        deliver({ try await call(client) }, failure: "云端请求失败", okStatus: "正常", done: done)
+    }
+
+    /// 本机导航：iPhone 直接调用 Google，回复和云端的一样
+    private func navigateLocally(
+        _ call: @escaping (LocalNavigator) async throws -> [[String: Any]],
+        done: (() -> Void)? = nil
+    ) {
+        let navigator = localNav
+        deliver({ try await call(navigator) }, failure: "Google 请求失败", okStatus: "本机导航（Google）", done: done)
+    }
+
+    private func deliver(
+        _ call: @escaping () async throws -> [[String: Any]],
+        failure: String,
+        okStatus: String,
+        done: (() -> Void)?
+    ) {
         Task {
             defer { done?() }
             do {
-                let replies = try await call(client)
-                cloudStatus = "正常"
+                let replies = try await call()
+                cloudStatus = okStatus
                 for reply in replies {
                     show(reply)
                     sendToDevice(reply)
                 }
             } catch {
                 cloudStatus = "出错"
-                addLog("云端请求失败：\(error.localizedDescription)")
+                addLog("\(failure)：\(error.localizedDescription)")
                 // 告诉 ESP32 网络有问题（固件可以用蜂鸣器提示）
                 sendToDevice(["t": "error", "msg": "cloud"])
             }

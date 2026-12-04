@@ -16,7 +16,7 @@ struct RealModeView: View {
             Section {
                 DeviceStatusRow(ble: bridge.ble)
                 LocationRow(location: bridge.location)
-                LabeledContent("云端", value: serverURL.isEmpty ? "还没填服务器地址（右上角设置）" : bridge.cloudStatus)
+                LabeledContent("导航", value: !bridge.usesPhoneNavigation && serverURL.isEmpty ? "还没填服务器地址（右上角设置）" : bridge.cloudStatus)
             } header: {
                 Text("状态")
             } footer: {

@@ -202,25 +202,52 @@ struct SettingsView: View {
     @AppStorage(Bridge.tokenKey) private var token = ""
     @AppStorage(Bridge.swapColorBytesKey) private var swapColorBytes = false
     @AppStorage(Bridge.speakOnPhoneKey) private var speakOnPhone = true
+    @AppStorage(Bridge.navigationModeKey) private var navigationMode = "phone"
+    @AppStorage(Bridge.googleKeyKey) private var googleKey = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("点这里填服务器地址（必填）", text: $serverURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .accessibilityLabel("服务器地址")
-                    SecureField("设备密码（没有设置可以留空）", text: $token)
-                        .accessibilityLabel("设备密码")
-                    Button("测试连接") { bridge.checkCloud() }
+                    Picker("导航方式", selection: $navigationMode) {
+                        Text("iPhone + Google").tag("phone")
+                        Text("云端服务器").tag("cloud")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: navigationMode) { _, _ in bridge.checkCloud() }
+                    if navigationMode == "phone" {
+                        SecureField("Google API 密钥", text: $googleKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("Google API 密钥")
+                            .onChange(of: googleKey) { _, _ in bridge.checkCloud() }
+                    }
                     LabeledContent("状态", value: bridge.cloudStatus)
                 } header: {
-                    Text("云端")
+                    Text("导航")
                 } footer: {
-                    Text("模拟器：http://127.0.0.1:8000。真 iPhone：电脑的局域网 IP，例如 http://10.206.13.1:8000；部署到云上以后填 https:// 开头的网址。")
+                    Text(navigationMode == "phone"
+                         ? "iPhone 直接调用 Google Places 和 Routes，不需要服务器。密钥只存在这台手机上。请在 Google Cloud 里把密钥限制为这两个 API 和 iOS App（com.hongyihao.navaid），并设置每日配额。"
+                         : "使用你们自己的云端服务器（server/app.py）。")
+                }
+
+                if navigationMode == "cloud" {
+                    Section {
+                        TextField("点这里填服务器地址（必填）", text: $serverURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("服务器地址")
+                        SecureField("设备密码（没有设置可以留空）", text: $token)
+                            .accessibilityLabel("设备密码")
+                        Button("测试连接") { bridge.checkCloud() }
+                        LabeledContent("状态", value: bridge.cloudStatus)
+                    } header: {
+                        Text("云端")
+                    } footer: {
+                        Text("模拟器：http://127.0.0.1:8000。真 iPhone：电脑的局域网 IP，例如 http://10.206.13.1:8000；部署到云上以后填 https:// 开头的网址。")
+                    }
                 }
 
                 Section {

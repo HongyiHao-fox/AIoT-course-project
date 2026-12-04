@@ -72,9 +72,9 @@ struct TestModeView: View {
                 LabeledContent("状态", value: bridge.cloudStatus)
                 Button("测试连接") { bridge.checkCloud() }
             } header: {
-                Text("云端")
+                Text("导航")
             } footer: {
-                Text("服务器地址和密码在右上角的设置里。")
+                Text("导航方式（iPhone + Google 或云端服务器）、Google 密钥和服务器地址在右上角的设置里。")
             }
 
             Section {
