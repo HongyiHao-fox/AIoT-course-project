@@ -16,6 +16,7 @@ RECORD_SECONDS = 5
 MIC_CHANNEL = "right"
 WAV_PATH = "/recording.wav"
 ULTRASONIC_INTERVAL_MS = 500  # 两个探头轮流测量，各约每秒一次。
+VIDEO_CHUNKS_PER_LOOP = 4
 
 
 def _report_distance(nav, sensor_id, pins):
@@ -122,10 +123,15 @@ def main():
                     _report_distance(nav, sensor_index + 1, sensors[sensor_index])
                     sensor_index = (sensor_index + 1) % len(sensors)
 
-            if not audio_running and video.poll():
-                sent_frames += 1
-                if sent_frames == 1 or sent_frames % 10 == 0:
-                    print("已向 BLE 提交完整视频帧数", sent_frames)
+            if not audio_running:
+                for _ in range(VIDEO_CHUNKS_PER_LOOP):
+                    if video.poll():
+                        sent_frames += 1
+                        if sent_frames == 1 or sent_frames % 10 == 0:
+                            print("已向 BLE 提交完整视频帧数", sent_frames)
+                        break
+                    if nav.conn is None:
+                        break
             time.sleep_ms(CHUNK_DELAY_MS)
     except KeyboardInterrupt:
         print("已收到 Ctrl+C，正在退出 main()")
