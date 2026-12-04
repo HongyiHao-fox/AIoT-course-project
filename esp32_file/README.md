@@ -34,13 +34,13 @@
 | GPIO38 | 板载 SD 卡 CMD | SDMMC 命令线 |
 | GPIO39 | 板载 SD 卡 CLK | SDMMC 时钟，同时为外部 JTAG 的 MTCK |
 | **GPIO40** | **板载 SD 卡 DAT0、录音按键** | **共用同一信号线**，当前按键配置为上拉输入、低电平按下。同时为外部 JTAG 的 MTDO |
-| GPIO41 | 实物已占用，器件和接口待确认 | 板图复用信号为 JTAG MTDI |
-| GPIO42 | 实物已占用，器件和接口待确认 | 板图复用信号为 JTAG MTMS |
+| GPIO41 | 喇叭功放 WS / LRCLK | I2S1 声道选择时钟输出，板图复用信号为 JTAG MTDI |
+| GPIO42 | 喇叭功放 BCLK / SCK | I2S1 位时钟输出，板图复用信号为 JTAG MTMS |
 | GPIO43 | 板载 USB-UART 桥 RX | ESP32 UART0 TX，串口日志及 Thonny 调试 |
 | GPIO44 | 板载 USB-UART 桥 TX | ESP32 UART0 RX，下载及 Thonny 输入 |
 | GPIO45 | 2 号 HC-SR04 TRIG | 触发输出，复位配置脚；接线方案使用 10 kΩ 下拉 |
 | GPIO46 | 2 号 HC-SR04 ECHO | 经分压输入，进入下载模式时需保持低电平 |
-| GPIO47 | 实物已占用，器件和接口待确认 | 保留现有接线 |
+| GPIO47 | 喇叭功放 DIN | ESP32 的 I2S1 DOUT，输出语音采样 |
 | GPIO48 | LD2451 TX | ESP32 UART1 RX 输入，同时连接板载 WS2812 数据端 |
 
 两只标准 HC-SR04 共用 5V 和 GND。每只 ECHO 各经一组分压接 GPIO：ECHO 经 2.2 kΩ 接分压中点，中点再经 3.3 kΩ 接 GND。NavAid BLE 使用片内无线电，无需分配排针。固件接线见[摄像头](esp32_rgb565_stream.py)、[麦克风](microphone.py)和[超声波](ultrasonic_sensor.py)。板载复用可核对 [Freenove 板图](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/Preface.html)和[双 USB 接口说明](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/35_USB.html)。
@@ -51,22 +51,22 @@
 
 | 示例 | 需要上传到板子根目录的模块 |
 | --- | --- |
-| `demos/ble.py` | `ble_test.py`、`navigation.py` |
+| `demos/ble.py` | `ble_test.py`、`navigation.py`、`speaker_stream.py` |
 | `demos/lidar.py` | `lidar.py` |
 | `demos/microphone.py` | `microphone.py` |
 | `demos/record_upload.py` | `esp32_record_upload.py`、`microphone.py`、`board_network.py`、`navigation.py` |
-| `demos/rgb565.py` | `esp32_rgb565_stream.py`、`ble_test.py`、`navigation.py` |
+| `demos/rgb565.py` | `esp32_rgb565_stream.py`、`ble_test.py`、`navigation.py`、`speaker_stream.py` |
 | `demos/ultrasonic.py` | `ultrasonic_sensor.py` |
 
 ## 开机通过蓝牙发送画面
 
-用 Thonny 将本目录的 `main.py`、`ble_test.py`、`esp32_rgb565_stream.py`、`navigation.py`、`microphone.py`、`lidar.py` 和 `ultrasonic_sensor.py` 上传到 ESP32 根目录，重启板子。入口沿用 LD2451 的 RX GPIO48、TX GPIO2 和录音按键 GPIO40。视频传输只需 BLE 连接。
+用 Thonny 将本目录的 `main.py`、`ble_test.py`、`speaker_stream.py`、`esp32_speaker_test.py`、`esp32_rgb565_stream.py`、`navigation.py`、`microphone.py`、`lidar.py` 和 `ultrasonic_sensor.py` 上传到 ESP32 根目录，重启板子。入口沿用 LD2451 的 RX GPIO48、TX GPIO2 和录音按键 GPIO40。视频传输只需 BLE 连接。
 
 串口会在第一帧及之后每十帧打印已提交给 BLE 的完整帧数。按下录音键后暂停视频，录音发送结束后从新帧恢复。断线时丢弃未完成帧，重连后重新采集。
 
 ## App 对接用 BLE 接口表
 
-ESP32 广播名为 `NavAid`。手机按服务 UUID `ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4` 扫描并连接。该服务包含以下四个 GATT 特征。
+ESP32 广播名为 `NavAid`。手机按服务 UUID `ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4` 扫描并连接。该服务包含以下五个 GATT 特征。
 
 | 特征 | UUID | 方向和操作 | 数据格式 |
 | --- | --- | --- | --- |
@@ -74,6 +74,13 @@ ESP32 广播名为 `NavAid`。手机按服务 UUID `ECA0D6CE-14EC-4EE6-8A95-332A
 | `TX` | `81E9E9B4-88EE-46F0-BB3F-BB276BBB7939` | ESP32 → App，Notify | UTF-8 JSON，每条以 LF（`0A`）结束。先跨通知拼出完整一行再解析。 |
 | `AUDIO` | `72AF6DDF-3A78-489A-8D63-D5432587E214` | ESP32 → App，Notify | 原始 PCM，16 kHz、16 位小端、有符号、单声道。按通知顺序拼接。 |
 | `RX` | `B1563454-43C7-4E07-AC64-5E5B8706901C` | App → ESP32，Write 或 Write Without Response | 导航结果等单行 UTF-8 JSON，末尾追加 LF。可分包写入，默认每条最多 32 KiB。 |
+| `SPEAKER` | `1314016D-65DB-4D72-929F-119DEE8B1BEA` | App → ESP32，Write 或 Write Without Response | 每句话以 `NVSP`、UInt16 编号、UInt16 采样率、UInt32 PCM 字节数开头，再接有符号 16 位单声道 PCM。整数和采样均为小端。 |
+
+### 路线语音播放与延迟测试
+
+在 NavAid 测试模式的「路线语音」输入一句话并点「朗读」。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后从句首重播。断线时清除旧连接的语音。
+
+测约 6 秒的一句话时，从点「朗读」计时到实际听到第一个字，记录秒数。8000 Hz 单声道 16 位的 6 秒语音包含 96,000 字节。若 App 提示固件没有扬声器特征，可以关闭再打开 iPhone 蓝牙并重连。解析器的电脑测试可在 `esp32_file/` 中运行 `python -c "import speaker_stream; speaker_stream.verify_parser()"`。
 
 录音由板上按键触发。以第 1 次录音为例，`TX` 先发送 `{"t":"audio_start","id":1,"rate":16000,"bits":16,"ch":1,"bytes":160000}`，随后 `AUDIO` 发送 5 秒 PCM，最后 `TX` 发送 `{"t":"audio_end","id":1}`。LD2451 目标报告目前输出到板端串口。
 

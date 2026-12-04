@@ -1,16 +1,19 @@
 """NavAid BLE 服务，分别发送 JSON、16 位 PCM 和 RGB565 图像通知。"""
 
+import errno
 import json
 import struct
 import time
 
 from navigation import print_navigation
+from speaker_stream import SpeakerStream
 
 SERVICE = "ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4"
 TX = "81E9E9B4-88EE-46F0-BB3F-BB276BBB7939"
 AUDIO = "72AF6DDF-3A78-489A-8D63-D5432587E214"
 RX = "B1563454-43C7-4E07-AC64-5E5B8706901C"
 VIDEO = "67B1D4F3-E28C-48B6-9C13-4D96B137F470"
+SPEAKER = "1314016D-65DB-4D72-929F-119DEE8B1BEA"
 
 IRQ_CONNECT = 1
 IRQ_DISCONNECT = 2
@@ -21,6 +24,8 @@ RX_BUFFER_BYTES = 4096
 RX_LIMIT = 32 * 1024
 MAX_NOTIFY = 180
 CHUNK_DELAY_MS = 5
+NOTIFY_RETRIES = 6
+NOTIFY_RETRY_MS = 15
 DISCONNECT_TIMEOUT_MS = 1000
 
 
@@ -50,6 +55,7 @@ class NavAidBLE:
         self.incomplete_tx_session = None
         self.mtu = 23
         self.rx_line = bytearray()
+        self.speech = None
 
         self.ble = bluetooth.BLE()
         self.ble.active(True)
@@ -61,13 +67,15 @@ class NavAidBLE:
                 (bluetooth.UUID(AUDIO), bluetooth.FLAG_NOTIFY),
                 (bluetooth.UUID(RX), bluetooth.FLAG_WRITE | bluetooth.FLAG_WRITE_NO_RESPONSE),
                 (bluetooth.UUID(VIDEO), bluetooth.FLAG_NOTIFY),
+                (bluetooth.UUID(SPEAKER), bluetooth.FLAG_WRITE | bluetooth.FLAG_WRITE_NO_RESPONSE),
             )
-            ((self.tx, self.audio, self.rx, self.video),) = self.ble.gatts_register_services(
+            ((self.tx, self.audio, self.rx, self.video, self.speaker),) = self.ble.gatts_register_services(
                 ((bluetooth.UUID(SERVICE), characteristics),)
             )
 
             # 连续写入时先追加。gatts_read() 读出并清空这一级缓冲。
             self.ble.gatts_set_buffer(self.rx, RX_BUFFER_BYTES, True)
+            self.ble.gatts_set_buffer(self.speaker, 1024, True)
 
             # 主广播包共 29 字节。0x07 表示完整的 128 位服务 UUID 列表。
             self.adv = (
@@ -99,6 +107,7 @@ class NavAidBLE:
             self.ble.irq(None)
             self.conn = None
             self.rx_line = bytearray()
+            self.speech = None
             print("正在关闭 BLE 协议栈")
             self.ble.active(False)
 
@@ -114,6 +123,7 @@ class NavAidBLE:
         if event == IRQ_CONNECT:
             self.conn = data[0]
             self.session += 1
+            self.speech = SpeakerStream()
             self.mtu = 23
             self.rx_line = bytearray()
             print("iPhone 已连接")
@@ -122,6 +132,8 @@ class NavAidBLE:
             self.conn = None
             self.rx_line = bytearray()
             self.ble.gatts_read(self.rx)
+            self.speech = None
+            self.ble.gatts_read(self.speaker)
             self._advertise()
 
         elif event == IRQ_MTU_EXCHANGED and data[0] == self.conn:
@@ -132,6 +144,8 @@ class NavAidBLE:
             conn, handle = data
             if conn == self.conn and handle == self.rx:
                 self._receive(self.ble.gatts_read(self.rx))
+            elif conn == self.conn and handle == self.speaker:
+                self.speech.incoming.extend(self.ble.gatts_read(handle))
 
     def _receive(self, chunk):
         # 先按字节拼，整行到齐后再解码。中文字符可以跨包。
@@ -170,7 +184,16 @@ class NavAidBLE:
         view = memoryview(payload)
 
         for offset in range(0, len(view), size):
-            self._notify(handle, view[offset:offset + size], session)
+            chunk = view[offset:offset + size]
+            for attempt in range(NOTIFY_RETRIES + 1):
+                try:
+                    self._notify(handle, chunk, session)
+                    break
+                except OSError as error:
+                    if not error.args or error.args[0] != errno.ENOMEM or attempt == NOTIFY_RETRIES:
+                        raise
+                    # TX 和 AUDIO 保留原分包。重试时 _notify 会再次检查连接会话。
+                    time.sleep_ms(NOTIFY_RETRY_MS)
             time.sleep_ms(CHUNK_DELAY_MS)
 
     def send_json(self, message, session=None):

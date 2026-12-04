@@ -4,6 +4,7 @@ import time
 
 from ble_test import CHUNK_DELAY_MS, NavAidBLE
 from esp32_rgb565_stream import BLEVideoStream
+from esp32_speaker_test import RouteSpeaker
 from lidar import LidarParser, open_uart, read_reports
 from microphone import RATE, record_wav
 from ultrasonic_sensor import open_sensors, read_distance_cm
@@ -16,7 +17,8 @@ RECORD_SECONDS = 5
 MIC_CHANNEL = "right"
 WAV_PATH = "/recording.wav"
 ULTRASONIC_INTERVAL_MS = 500  # 两个探头轮流测量，各约每秒一次。
-VIDEO_CHUNKS_PER_LOOP = 4
+VIDEO_CHUNKS_PER_LOOP = 2
+DISTANCE_TX_GUARD_MS = 30  # 测距消息到期前，暂停提交视频包，让 BLE 发送队列排空。
 
 
 def _report_distance(nav, sensor_id, pins):
@@ -60,6 +62,7 @@ def main():
     parser = LidarParser()
     nav = NavAidBLE()
     video = BLEVideoStream(nav)
+    speaker = RouteSpeaker()
     uart = None
     stopping = False
     audio_running = False
@@ -107,6 +110,7 @@ def main():
                         print("请先用手机连接 NavAid")
                     else:
                         video.close()
+                        speaker.pause()
                         request_id += 1
                         audio_running = True
                         try:
@@ -117,20 +121,25 @@ def main():
                                 raise
                             print("无法启动录音", error)
 
-            if time.ticks_diff(now, last_distance) >= ULTRASONIC_INTERVAL_MS:
+            distance_due_in = ULTRASONIC_INTERVAL_MS - time.ticks_diff(now, last_distance)
+            if distance_due_in <= 0:
                 last_distance = time.ticks_ms()
                 if nav.conn is not None and not audio_running:
                     _report_distance(nav, sensor_index + 1, sensors[sensor_index])
                     sensor_index = (sensor_index + 1) % len(sensors)
 
-            if not audio_running:
+            # 首次写入即可暂停视频；完整语音的解析、排队和播放均在主循环。
+            if nav.speech is not None and nav.speech.incoming and video.camera is not None:
+                video.close()
+            speech_busy = speaker.poll(nav.speech, audio_running)
+            if not audio_running and not speech_busy and (nav.conn is None or distance_due_in > DISTANCE_TX_GUARD_MS):
                 for _ in range(VIDEO_CHUNKS_PER_LOOP):
                     if video.poll():
                         sent_frames += 1
                         if sent_frames == 1 or sent_frames % 10 == 0:
                             print("已向 BLE 提交完整视频帧数", sent_frames)
                         break
-                    if nav.conn is None:
+                    if nav.conn is None or video.retry_at is not None:
                         break
             time.sleep_ms(CHUNK_DELAY_MS)
     except KeyboardInterrupt:
@@ -139,6 +148,7 @@ def main():
     finally:
         stopping = True
         try:
+            speaker.close()
             while audio_running:
                 time.sleep_ms(20)
             print("正在关闭摄像头")
