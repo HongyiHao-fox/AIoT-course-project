@@ -8,6 +8,7 @@ final class FakeDevice {
     private var pending: Task<Void, Never>?
     private var lastNav = ""
     private var frameID: UInt16 = 0
+    private var speakerClips = SpeakerAssembler()
 
     init(bridge: Bridge) {
         self.bridge = bridge
@@ -59,6 +60,16 @@ final class FakeDevice {
             bridge?.receiveAudio(pcm.subdata(in: offset..<min(offset + chunkSize, pcm.count)))
         }
         sendLine(["t": "audio_end"])
+    }
+
+    // 和真 ESP32 一样按 182 字节一包接收、拼出语音片段
+    func receiveSpeaker(_ stream: Data) {
+        for chunk in SpeakerStream.chunks(stream, size: 182) {
+            for clip in speakerClips.append(chunk) {
+                let seconds = Double(clip.pcm.count) / Double(clip.sampleRate * 2)
+                bridge?.addLog(String(format: "→ ESP32 扬声器：语音 #%d，%.1f 秒，%d 字节", clip.id, seconds, clip.pcm.count))
+            }
+        }
     }
 
     func receive(_ message: [String: Any]) {

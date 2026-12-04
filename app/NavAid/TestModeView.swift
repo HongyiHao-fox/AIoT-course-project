@@ -4,6 +4,7 @@ struct TestModeView: View {
     @ObservedObject private var bridge = Bridge.shared
     @AppStorage(Bridge.locationSourceKey) private var locationSource = "phone"
     @State private var testDestination = ""
+    @State private var testSpeech = "前方20米，向左转"
     @State private var showSettings = false
     // 启动参数 -openPhoneCamera YES 直接打开（模拟器测试用）
     @State private var showPhoneCamera = UserDefaults.standard.bool(forKey: "openPhoneCamera")
@@ -39,6 +40,16 @@ struct TestModeView: View {
                 }
             } footer: {
                 Text("没有 ESP32 时打开：App 假装 ESP32 的按键被按下并发送测试录音（\"Take me to the Butler Library\"），再发送一张测试街景图片。真的 ESP32 一连上就会自动关掉。")
+            }
+
+            Section {
+                TextField("要朗读的文字", text: $testSpeech)
+                Button("朗读") { bridge.speak(testSpeech) }
+                    .disabled(testSpeech.trimmingCharacters(in: .whitespaces).isEmpty)
+            } header: {
+                Text("路线语音")
+            } footer: {
+                Text("把文字合成语音，发给 ESP32 的扬声器；设置里打开「也在 iPhone 上播放」时手机也会读。导航时路线指令会自动朗读。")
             }
 
             CameraSection(bridge: bridge)

@@ -21,6 +21,7 @@ The ESP32 is the BLE **peripheral** (GATT server). The iPhone connects to it.
 | AUDIO: recording data | `72AF6DDF-3A78-489A-8D63-D5432587E214` | ESP32 → iPhone | notify |
 | VIDEO: camera frames (RGB565) | `67B1D4F3-E28C-48B6-9C13-4D96B137F470` | ESP32 → iPhone | notify |
 | RX: JSON messages | `B1563454-43C7-4E07-AC64-5E5B8706901C` | iPhone → ESP32 | write, write without response |
+| SPEAKER: route speech (PCM) | `1314016D-65DB-4D72-929F-119DEE8B1BEA` | iPhone → ESP32 | write without response |
 
 - Give **each board its own name**, for example `NavAid-` plus the last 4 hex digits of the chip's MAC address (`NavAid-3F2A`). Several teammates may test near each other. Each person picks their own board once in the app ("选择设备", choose device), and from then on their iPhone only connects to that board.
 - Put the **service UUID in the advertising packet**, not only in the scan response. The iPhone app can only find the device in the background by this UUID. With the Arduino BLE library, `addServiceUUID()` + `setScanResponse(true)` does this (the name then moves to the scan response).
@@ -125,6 +126,42 @@ Any other message with a `"t"` field, for example `{"t":"lidar","m":3.4}`, is fo
 - `maneuver`: Google's maneuver name: `DEPART`, `STRAIGHT`, `TURN_LEFT`, `TURN_RIGHT`, `TURN_SLIGHT_LEFT`, `TURN_SLIGHT_RIGHT`, `TURN_SHARP_LEFT`, `TURN_SHARP_RIGHT`, `UTURN_LEFT`, `UTURN_RIGHT`, `RAMP_LEFT`, `RAMP_RIGHT`, `MERGE`, `FORK_LEFT`, `FORK_RIGHT`, `FERRY`, `ROUNDABOUT_LEFT`, `ROUNDABOUT_RIGHT`, `NAME_CHANGE`. We add `ARRIVE` when the next stop is the destination. Treat unknown values like `STRAIGHT`.
 - `now`, `next`, `note` and `next_note` are **Chinese** text by default, at most 120 characters. The cloud can switch to English with `python server/app.py --language en-US`. In UTF-8, Chinese characters take 3 bytes each, so a message can be a few hundred bytes. Keep the receive buffer at least 1 KB.
 - A new route is only computed when the user is off the route (more than 25 m away, or more for poor GPS, two readings in a row). `nav` messages continue as normal after that.
+
+## iPhone → ESP32 (SPEAKER): route speech
+
+The app turns route instructions into speech (iOS text-to-speech, Chinese voice) and sends the audio to the ESP32 speaker. The app decides **what** to say; the ESP32 only plays it:
+
+- Destination found: an overview, e.g. "已找到Butler Library，全程约240米，步行约3分钟", then the first step.
+- Each new step, e.g. "向西北方向出发。29米后，向左转，朝 W 114th St 方向".
+- One reminder about 20 m before each turn, e.g. "前方18米，向左转，朝 W 114th St 方向".
+- "已到达Butler Library" on arrival. Problems such as "没听清，请再说一次" (didn't catch that, please say it again) are spoken too.
+
+The SPEAKER characteristic is **optional**: if the firmware doesn't have it, the app still connects and only speaks on the iPhone.
+
+**Format.** Each phrase is one clip: a 12-byte header followed by raw PCM. All numbers are little-endian.
+
+| Bytes | Field | Value |
+|---|---|---|
+| 0–3 | magic | ASCII `NVSP` |
+| 4–5 | `id` | UInt16 clip number, +1 for every clip |
+| 6–7 | `rate` | UInt16 sample rate, `8000` |
+| 8–11 | `bytes` | UInt32 PCM length (at most 192,000 = 12 s) |
+| 12… | PCM | 16-bit signed little-endian, mono |
+
+Example header: `4E 56 53 50 07 00 40 1F 00 7D 00 00` = clip 7, 8000 Hz, 32,000 bytes (2 s).
+
+The app writes the clip in pieces of the negotiated size (about 182 bytes) with **write without response**, in order. **Piece boundaries mean nothing**: the ESP32 should append every write to one byte buffer and parse it as a stream:
+
+1. Look for `NVSP` (drop any bytes before it), read the 12-byte header.
+2. Collect `bytes` more bytes of PCM.
+3. Play them, e.g. with the I2S setup in `esp32_speaker_test.py` (`I2S(1, sck=42, ws=41, sd=47, mode=I2S.TX, bits=16, format=I2S.MONO, rate=rate)`), then go back to step 1. The next clip may already be arriving.
+
+Firmware tips:
+
+- Use `gatts_set_buffer(speaker_handle, 1024, True)` (append mode), as for RX, and copy the bytes out in the IRQ handler; do the parsing and playing in the main loop.
+- **Pause video** from the first header byte until playback ends, like during recording. Speech and video share the same Bluetooth link.
+- A 2-second clip is 32 KB, a 6-second clip 96 KB. The ESP32-S3's PSRAM holds this easily.
+- At 8 kHz, 16-bit, the audio is 16 KB per second of speech, so a sentence takes roughly as long to send as to play. The ESP32 starts playing when the whole clip has arrived.
 
 ## A typical session
 

@@ -20,6 +20,8 @@ final class Bridge: ObservableObject {
     static let locationSourceKey = "locationSource"
     /// 视频颜色不对（红蓝颠倒、花屏）时打开：RGB565 按低字节在前解析
     static let swapColorBytesKey = "swapColorBytes"
+    /// 路线语音也在 iPhone 上播放（默认开）
+    static let speakOnPhoneKey = "speakOnPhone"
 
     private static let statusText = [
         "ok": "正常",
@@ -61,6 +63,12 @@ final class Bridge: ObservableObject {
     private var busyDrops = 0
     private var frameTimes: [Date] = []
     private var lastDetectMilliseconds: Double?
+    private let speech = SpeechEngine()
+    private var announcer = RouteAnnouncer()
+    private var speechQueue: [String] = []
+    private var speechBusy = false
+    private var speechClipID: UInt16 = 0
+    private var loggedNoSpeaker = false
     private let detector = ObstacleDetector()
     private var detecting = false
     private var lastObstacleSummary: String?
@@ -93,6 +101,7 @@ final class Bridge: ObservableObject {
             self.addLog(ready ? "ESP32 已连接" : "ESP32 已断开")
             // 断线时丢掉没收完的半帧
             self.video.reset()
+            self.loggedNoSpeaker = false
             self.frameTimes.removeAll()
             if ready {
                 self.framer.reset()
@@ -382,6 +391,46 @@ final class Bridge: ObservableObject {
         }
     }
 
+    // MARK: - 路线语音
+
+    func speak(_ text: String) {
+        addLog("播报：\(text)")
+        if UserDefaults.standard.object(forKey: Self.speakOnPhoneKey) as? Bool ?? true {
+            speech.speakOnPhone(text)
+        }
+        guard ble.hasSpeaker || fakeDevice != nil else {
+            if ble.isReady && !loggedNoSpeaker {
+                loggedNoSpeaker = true
+                addLog("ESP32 固件还没有扬声器特征，语音只在 iPhone 上播放")
+            }
+            return
+        }
+        speechQueue.append(text)
+        // 积压太多时只留最新的几句
+        if speechQueue.count > 3 { speechQueue.removeFirst(speechQueue.count - 3) }
+        if !speechBusy { sendNextSpeech() }
+    }
+
+    private func sendNextSpeech() {
+        guard !speechQueue.isEmpty else {
+            speechBusy = false
+            return
+        }
+        speechBusy = true
+        let text = speechQueue.removeFirst()
+        Task {
+            if let pcm = await speech.pcm(for: text) {
+                speechClipID &+= 1
+                let stream = SpeakerStream.encode(pcm, id: speechClipID, sampleRate: Int(SpeechEngine.sampleRate))
+                ble.sendSpeaker(stream)
+                fakeDevice?.receiveSpeaker(stream)
+            } else {
+                addLog("语音合成失败：\(text)")
+            }
+            sendNextSpeech()
+        }
+    }
+
     private func sendToDevice(_ message: [String: Any]) {
         // 真的 ESP32 连着就发给它（没连上时 send 什么都不做）；模拟时也记到日志里
         ble.send(DeviceMessage.encode(message))
@@ -420,6 +469,9 @@ final class Bridge: ObservableObject {
             }
         default:
             break
+        }
+        for phrase in announcer.phrases(for: reply) {
+            speak(phrase)
         }
     }
 

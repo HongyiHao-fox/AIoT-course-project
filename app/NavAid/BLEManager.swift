@@ -21,6 +21,8 @@ final class BLEManager: NSObject, ObservableObject {
     @Published private(set) var chosenName: String?
     // 一块 ESP32 只能连一台手机：点「断开」后不再自动重连，让队友的手机连
     @Published private(set) var paused = false
+    // ESP32 固件有没有扬声器特征（旧固件没有）
+    @Published private(set) var hasSpeaker = false
 
     var onTX: ((Data) -> Void)?
     var onAudio: ((Data) -> Void)?
@@ -35,10 +37,13 @@ final class BLEManager: NSObject, ObservableObject {
     private let audioID = CBUUID(string: NavAidBLE.audioUUID)
     private let videoID = CBUUID(string: NavAidBLE.videoUUID)
     private let rxID = CBUUID(string: NavAidBLE.rxUUID)
+    private let speakerID = CBUUID(string: NavAidBLE.speakerUUID)
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var rx: CBCharacteristic?
+    private var speaker: CBCharacteristic?
+    private var speakerQueue: [Data] = []
     private var seen: [UUID: CBPeripheral] = [:]
     private var browsing = false
     // 从什么时候开始没连上：超过一段时间还找不到原来的编号，就按名字认板子
@@ -73,6 +78,23 @@ final class BLEManager: NSObject, ObservableObject {
             let end = min(offset + maxChunk, line.count)
             peripheral.writeValue(line.subdata(in: offset..<end), for: rx, type: .withResponse)
             offset = end
+        }
+    }
+
+    // 语音用 write without response 发送：iOS 缓冲满了就等 peripheralIsReady 再接着发
+    func sendSpeaker(_ stream: Data) {
+        guard let peripheral, speaker != nil, isReady else { return }
+        speakerQueue += SpeakerStream.chunks(stream, size: peripheral.maximumWriteValueLength(for: .withoutResponse))
+        pumpSpeaker()
+    }
+
+    private func pumpSpeaker() {
+        guard let peripheral, let speaker else {
+            speakerQueue.removeAll()
+            return
+        }
+        while !speakerQueue.isEmpty, peripheral.canSendWriteWithoutResponse {
+            peripheral.writeValue(speakerQueue.removeFirst(), for: speaker, type: .withoutResponse)
         }
     }
 
@@ -200,6 +222,9 @@ final class BLEManager: NSObject, ObservableObject {
             }
         } else {
             rx = nil
+            speaker = nil
+            hasSpeaker = false
+            speakerQueue.removeAll()
         }
         onReadyChange?(ready)
     }
@@ -304,7 +329,7 @@ extension BLEManager: CBPeripheralDelegate {
             status = "设备上没有导航服务，请检查 ESP32 固件"
             return
         }
-        peripheral.discoverCharacteristics([txID, audioID, videoID, rxID], for: service)
+        peripheral.discoverCharacteristics([txID, audioID, videoID, rxID, speakerID], for: service)
     }
 
     func peripheral(
@@ -318,6 +343,8 @@ extension BLEManager: CBPeripheralDelegate {
                 peripheral.setNotifyValue(true, for: characteristic)
             case rxID:
                 rx = characteristic
+            case speakerID:
+                speaker = characteristic
             default:
                 break
             }
@@ -327,7 +354,12 @@ extension BLEManager: CBPeripheralDelegate {
             return
         }
         status = "已连接 \(chosenName ?? peripheral.name ?? NavAidBLE.deviceName)"
+        hasSpeaker = speaker != nil
         setReady(true)
+    }
+
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        pumpSpeaker()
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {

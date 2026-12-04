@@ -13,6 +13,8 @@ enum NavAidBLE {
     static let videoUUID = "67B1D4F3-E28C-48B6-9C13-4D96B137F470"
     /// iPhone → ESP32：JSON 消息，每条以 \n 结尾（write）
     static let rxUUID = "B1563454-43C7-4E07-AC64-5E5B8706901C"
+    /// iPhone → ESP32：给扬声器播放的语音，12 字节片头 + PCM（write without response）
+    static let speakerUUID = "1314016D-65DB-4D72-929F-119DEE8B1BEA"
 }
 
 struct LineFramer {
@@ -210,6 +212,76 @@ enum RGB565 {
             packet.append(pixels.subdata(in: offset..<min(offset + capacity, pixels.count)))
             return packet
         }
+    }
+}
+
+// SPEAKER 特征的一段语音：片头 "NVSP"、片段号 UInt16、采样率 UInt16、PCM 字节数 UInt32（小端），后面紧跟 PCM。
+// 不依赖每次写入的边界：ESP32 把收到的字节接起来就能解析
+enum SpeakerStream {
+    static let magic = Data("NVSP".utf8)
+    static let headerBytes = 12
+    // 最长约 12 秒（8 kHz、16 位）
+    static let maxPCMBytes = 192_000
+
+    static func encode(_ pcm: Data, id: UInt16, sampleRate: Int) -> Data {
+        var clip = pcm.prefix(maxPCMBytes)
+        if clip.count % 2 == 1 { clip.removeLast() }
+        var stream = magic
+        stream.appendLittleEndian(id)
+        stream.appendLittleEndian(UInt16(sampleRate))
+        stream.appendLittleEndian(UInt32(clip.count))
+        stream.append(clip)
+        return stream
+    }
+
+    static func chunks(_ stream: Data, size: Int) -> [Data] {
+        let size = max(20, size)
+        return stride(from: 0, to: stream.count, by: size).map {
+            stream.subdata(in: $0..<min($0 + size, stream.count))
+        }
+    }
+}
+
+// ESP32 端应该做的解析（模拟设备用它检查发出去的数据）
+struct SpeakerAssembler {
+    struct Clip {
+        let id: UInt16
+        let sampleRate: Int
+        let pcm: Data
+    }
+
+    private var buffer = Data()
+    private var header: (id: UInt16, rate: Int, bytes: Int)?
+
+    mutating func append(_ chunk: Data) -> [Clip] {
+        buffer.append(chunk)
+        var clips: [Clip] = []
+        while true {
+            if header == nil {
+                // 找片头；前面不认识的字节丢掉
+                guard let start = buffer.range(of: SpeakerStream.magic)?.lowerBound else {
+                    buffer = Data(buffer.suffix(SpeakerStream.magic.count - 1))
+                    return clips
+                }
+                buffer = Data(buffer[start...])
+                guard buffer.count >= SpeakerStream.headerBytes else { return clips }
+                let b = [UInt8](buffer.prefix(SpeakerStream.headerBytes))
+                let id = UInt16(b[4]) | UInt16(b[5]) << 8
+                let rate = Int(b[6]) | Int(b[7]) << 8
+                let bytes = Int(b[8]) | Int(b[9]) << 8 | Int(b[10]) << 16 | Int(b[11]) << 24
+                header = (id, rate, bytes)
+                buffer = Data(buffer.dropFirst(SpeakerStream.headerBytes))
+            }
+            guard let current = header, buffer.count >= current.bytes else { return clips }
+            clips.append(Clip(id: current.id, sampleRate: current.rate, pcm: Data(buffer.prefix(current.bytes))))
+            buffer = Data(buffer.dropFirst(current.bytes))
+            header = nil
+        }
+    }
+
+    mutating func reset() {
+        buffer.removeAll()
+        header = nil
     }
 }
 
