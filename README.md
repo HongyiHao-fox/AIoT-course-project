@@ -1,186 +1,84 @@
-# blindnav — Wearable Navigation Aid for the Blind
+# NavAid: wearable navigation aid for blind users
 
-AIoT course project. A wearable assistive device that helps blind and visually impaired people walk
-outdoors. A body-worn camera sends frames to a GPU server, which:
+English | [中文](README_CN.md)
 
-- **Avoids obstacles**: detects people, vehicles, poles and bikes, and estimates which are nearer
-- **Finds the walkable path**: segments sidewalk vs. road
-- **Reads signboards**: describes the scene and reads signs aloud (Chinese)
-- **Recognizes traffic lights**: locates traffic lights in view (red/green state is in progress)
-
-> ⚠️ **Research prototype.** Depth is *relative* (not meters). Segmentation shows how a region looks,
-> not whether it is safe to walk on. This system must not be used alone to decide when to cross a street.
-
----
-
-## Pipeline
+AIoT course project. The user wears an ESP32, presses a button and says where to go. The system gives walking directions in Chinese and detects obstacles ahead, such as pedestrians and cars.
 
 ```
- Camera frame (BGR)
-     │
-     ├─► [1] ObjectDetector   YOLO26            ─► obstacles, traffic lights + left/center/right
-     ├─► [2] DepthEstimator   Depth Anything V2 ─► relative depth → which obstacles are nearer
-     ├─► [3] SceneSegmenter   YOLO26-sem        ─► sidewalk / road masks + coverage per third
-     │
-     └─► [4] SceneDescriber   Qwen3-VL-8B       ◄─ image + structured results of [1]–[3]
-                    │
-                    ▼
-        AnalysisResult  →  JSON (server)  /  images + analysis.json (CLI)
+ESP32 ──Bluetooth──▶ iPhone app ──HTTP──▶ cloud server
+(mic, camera,          (relay, phone GPS,     (speech recognition, Google place
+ radar, speaker)        YOLO obstacles)        search, walking route, progress)
 ```
 
-`Navigator` (in `pipeline.py`) runs these stages. Each model loads lazily the first time it's used.
-With `keep_loaded=True` (the server default), models stay in GPU memory between frames.
-With `keep_loaded=False` (the CLI default), each model is freed after its stage so the pipeline fits on smaller GPUs.
+- **ESP32**: only a sensor. It records audio and takes photos, sends them to the iPhone over Bluetooth, and alerts the user when an instruction arrives.
+- **iPhone app**: gets the position from the phone's GPS, forwards recordings and positions to the cloud, and sends the directions back to the ESP32. It runs YOLO obstacle detection on the photos itself; photos do not go to the cloud.
+- **Cloud**: speech to text → find the destination → plan a walking route → give the next instruction based on the live position.
 
-## Project structure
+## Folders
 
-```
-.
-├── configs/default.yaml        # model paths and thresholds
-├── src/blindnav/
-│   ├── cli.py                  # `blindnav` command (analyze / segment / chat / serve)
-│   ├── config.py               # Settings dataclasses + YAML/env loading
-│   ├── pipeline.py             # Navigator: runs all stages on one frame
-│   ├── schemas.py              # Detection, Segmentation, AnalysisResult
-│   ├── fusion.py               # depth-to-box fusion, zone coverage
-│   ├── prompts.py              # Qwen3-VL prompts (Chinese)
-│   ├── visualize.py            # debug drawings (boxes, depth colormap, mask overlay)
-│   ├── export.py               # save images + analysis.json
-│   ├── chat.py                 # terminal chat with Qwen3-VL via vLLM
-│   ├── models/                 # one wrapper per model (lazy loading)
-│   │   ├── detector.py         #   YOLO26 detection
-│   │   ├── depth.py            #   Depth Anything V2
-│   │   ├── segmenter.py        #   YOLO26 semantic segmentation
-│   │   └── vlm.py              #   Qwen3-VL (transformers)
-│   ├── server/                 # Flask API + web page for the wearable
-│   └── utils/                  # geometry, image I/O, device selection
-├── tests/                      # pytest suite (runs without GPU or model weights)
-├── pyproject.toml
-└── requirements.txt
-```
-
-## Installation
-
-Use a Linux GPU server (developed on AutoDL; about 20 GB of VRAM is enough for Qwen3-VL-8B) with Python 3.10+.
-
-```bash
-# 1. PyTorch matching your CUDA version: https://pytorch.org/get-started/locally/
-# 2. This project (editable install, with server, chat and dev extras)
-pip install -e ".[all]"
-# 3. Optional, only for `blindnav chat`
-pip install vllm
-```
-
-### Model weights (not stored in git)
-
-Put the weights under one **model root** folder (default `/root/autodl-tmp`):
-
-```
-<model_root>/
-├── yolo26s.pt                     # downloaded automatically if missing
-├── yolo26n-sem.pt
-├── Depth-Anything-V2/             # git clone of the repo
-│   └── checkpoints/depth_anything_v2_vits.pth
-└── Qwen3-VL-8B-Instruct/          # Hugging Face model folder (contains config.json)
-```
-
-```bash
-cd /root/autodl-tmp
-git clone https://github.com/DepthAnything/Depth-Anything-V2
-huggingface-cli download Qwen/Qwen3-VL-8B-Instruct --local-dir Qwen3-VL-8B-Instruct
-```
-
-To use a different folder, set `export BLINDNAV_MODEL_ROOT=/path`, pass `--model-root /path`,
-or copy `configs/default.yaml`, edit it and pass it with `--config`.
-
-## Usage
-
-```bash
-blindnav analyze street.jpg                    # all 4 models
-blindnav analyze street.jpg --no-vlm           # skip Qwen (fast check)
-blindnav analyze street.jpg --no-seg --no-vlm  # detection + depth only
-blindnav segment street.jpg                    # sidewalk / road masks only
-blindnav chat                                  # Qwen3-VL chat (needs `vllm serve` running)
-blindnav serve --port 6006                     # HTTP API for the wearable
-```
-
-`blindnav analyze` writes these files to `outputs/<image name>/`:
-
-| File | Content |
+| Folder | Contents |
 |---|---|
-| `detected.jpg` | detection boxes |
-| `depth.jpg`, `depth.npy` | relative depth (colormap / raw) |
-| `sidewalk_mask.png`, `road_mask.png`, `semantic_overlay.jpg` | segmentation |
-| `fusion.jpg` | boxes + relative closeness on the segmentation overlay |
-| `analysis.json` | all structured results |
-| `report.txt` | Qwen3-VL scene description |
+| `app/` | iPhone app (SwiftUI, iOS 17) with a Real mode and a Test mode |
+| `server/` | Cloud server (FastAPI) |
+| `voice_recognized/` | Speech recognition (faster-whisper), Google place search and routes, route progress |
+| `esp32_file/` | ESP32 code (MicroPython), see `esp32_file/README.md` |
+| `docs/ble_protocol.md` | Bluetooth protocol between the ESP32 and the iPhone |
+| `deploy/`, `Dockerfile` | Deployment to Google Cloud Run |
 
-### Using it from Python
-
-```python
-from blindnav import Navigator, load_settings
-from blindnav.utils.image import load_image
-
-nav = Navigator(load_settings("configs/default.yaml"), vlm=True)
-result = nav.analyze(load_image("street.jpg"))
-print(result.to_dict())
-```
-
-### HTTP API
-
-| Method | Path | Description |
-|---|---|---|
-| GET | `/api/health` | server status |
-| POST | `/api/analyze` | fast models only, returns `AnalysisResult` JSON |
-| POST | `/api/describe` | same plus a Qwen3-VL description (slow, call it on demand) |
-
-Send the image either as multipart field `image` or as the raw JPEG body:
+## Install
 
 ```bash
-curl -F image=@street.jpg http://127.0.0.1:6006/api/analyze
+conda create -n AIoT python=3.10
+conda activate AIoT
+pip install -r requirements.txt
 ```
 
-On AutoDL, use the custom service (自定义服务) feature on port 6006 to get a public HTTPS URL.
+You also need a Google Maps API key with **Places API (New)** and **Routes API** enabled. Put it in `voice_recognized/api.txt`. **Never commit it to git**; share it with teammates privately.
 
-### Interactive chat settings
-
-`blindnav chat` reads these environment variables:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `VLM_BASE_URL` | `http://127.0.0.1:8000/v1` | vLLM server address |
-| `VLM_MODEL` | first model the server lists | model name |
-| `VLM_API_KEY` | `EMPTY` | API key |
-| `VLM_MAX_TOKENS` | `512` | longest reply |
-| `VLM_MAX_TURNS` | `6` | how many past turns to keep |
-
-## Development
+## Run the cloud server
 
 ```bash
-pytest          # tests use fake models: no GPU or weights needed
-ruff check src tests
+export GOOGLE_MAPS_API_KEY=$(cat voice_recognized/api.txt)
+python server/app.py
 ```
 
-### Migrating from the old scripts
+- Default port: 8000. Open http://127.0.0.1:8000/docs in a browser to try each endpoint.
+- To set a destination without a recording: `python server/app.py --text "Butler Library"`
+- For English directions, add `--language en-US`.
+- To require a device password, run `export NAV_DEVICE_TOKEN=...` first, then enter the same password in the app's settings.
 
-| Old script | New command |
-|---|---|
-| `navigation4.py --image x` | `blindnav analyze x` |
-| `navigation.py --image x` | `blindnav analyze x --no-seg` |
-| `fusion.py --image x` | `blindnav analyze x --no-seg --no-vlm` |
-| `semantic.py` | `blindnav segment x` |
-| `qwen3.py` | `blindnav chat` |
+## Run the iPhone app
 
-## Roadmap
+1. Generate the YOLO model. You only need to do this once. The model is about 18 MB and is not in git.
+   ```bash
+   python app/export_yolo.py
+   ```
+2. Open `app/NavAid.xcodeproj` in Xcode, select your iPhone and press ⌘R.
+3. In the app, open Settings (top right) and enter the server address:
+   - Simulator: `http://127.0.0.1:8000`
+   - Real iPhone: the computer's local network IP, for example `http://10.206.13.1:8000`. The phone and the computer must be on the same Wi-Fi.
+4. Without an ESP32, use **测试模式** (Test mode) and turn on **模拟 ESP32 按键和录音** (simulate ESP32 button and recording). The app then pretends to be the ESP32 and sends a test recording and a test photo.
 
-- [x] Obstacle detection with left / center / right position
-- [x] Relative depth fusion
-- [x] Sidewalk / road segmentation
-- [x] Qwen3-VL scene description and signboard reading
-- [x] Unified `Navigator` pipeline, CLI, config file, tests
-- [x] HTTP API (`/api/analyze`, `/api/describe`)
-- [ ] Traffic-light **state** (red / green) classification
-- [ ] Alert rules: turn results into one short spoken sentence
-- [ ] Phone web app: camera → API → speech (wearable prototype)
-- [ ] Evaluation on our own street photos (accuracy, latency)
-- [ ] Hardware distance sensor (ultrasonic / ToF) for obstacle distance in meters
+An ESP32 can only connect to one phone at a time. To hand it to a teammate, tap **断开（让给队友用）** (disconnect, let a teammate use it) in the app.
+
+## Tests
+
+```bash
+pytest
+```
+
+The tests use fake Google APIs, so they need no API key and cost nothing.
+
+## Deploy to Google Cloud Run
+
+Install gcloud and log in first, then run:
+
+```bash
+./deploy/cloudrun.sh
+```
+
+The first run creates `deploy/env.yaml` with the API key and device password. This file is not committed to git.
+
+## Note
+
+This is a course prototype. Do not rely on it alone to decide when to cross a street.

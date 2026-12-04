@@ -150,7 +150,7 @@ struct CameraSection: View {
         } header: {
             Text("摄像头 · 障碍物")
         } footer: {
-            Text("ESP32 拍的照片通过蓝牙传到 iPhone，在手机上用 YOLO 识别，结果发回 ESP32。")
+            Text("ESP32 的 160×120 视频通过蓝牙传到 iPhone，在手机上用 YOLO 逐帧识别，结果发回 ESP32。颜色不对时到设置里打开「交换颜色字节」。")
         }
     }
 }
@@ -200,6 +200,8 @@ struct SettingsView: View {
     @ObservedObject private var bridge = Bridge.shared
     @AppStorage(Bridge.serverURLKey) private var serverURL = ""
     @AppStorage(Bridge.tokenKey) private var token = ""
+    @AppStorage(Bridge.swapColorBytesKey) private var swapColorBytes = false
+    @AppStorage(Bridge.speakOnPhoneKey) private var speakOnPhone = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -219,6 +221,22 @@ struct SettingsView: View {
                     Text("云端")
                 } footer: {
                     Text("模拟器：http://127.0.0.1:8000。真 iPhone：电脑的局域网 IP，例如 http://10.206.13.1:8000；部署到云上以后填 https:// 开头的网址。")
+                }
+
+                Section {
+                    Toggle("也在 iPhone 上播放", isOn: $speakOnPhone)
+                } header: {
+                    Text("路线语音")
+                } footer: {
+                    Text("路线指令会合成语音发给 ESP32 的扬声器（需要固件支持）。打开这个开关，iPhone 或耳机也同时播放。")
+                }
+
+                Section {
+                    Toggle("交换颜色字节", isOn: $swapColorBytes)
+                } header: {
+                    Text("ESP32 视频")
+                } footer: {
+                    Text("用红色和蓝色的物体对着 ESP32 摄像头：颜色颠倒或花屏时打开，下一帧生效。")
                 }
             }
             .navigationTitle("设置")

@@ -1,6 +1,9 @@
-"""验证本地采集，或向接收端上传指定数量的 RGB565 帧。"""
+"""验证本地采集，或通过 NavAid BLE 发送指定数量的 RGB565 帧。"""
 
-from esp32_rgb565_stream import HEIGHT, WIDTH, capture_frame, stream_frames
+import time
+
+from ble_test import CHUNK_DELAY_MS, NavAidBLE
+from esp32_rgb565_stream import BLEVideoStream, HEIGHT, WIDTH, capture_frame
 
 
 def run(path=None):
@@ -14,11 +17,21 @@ def run(path=None):
     return len(frame)
 
 
-def run_upload(host, port=80, *, ssid=None, password="", token="", path="/upload",
-               use_tls=False, frame_count=10):
-    count = stream_frames(
-        host, port, ssid=ssid, password=password, token=token, path=path,
-        use_tls=use_tls, frame_count=frame_count,
-    )
-    print("接收端已确认", count, "帧")
-    return count
+def run_upload(frame_count=10):
+    if frame_count is not None and frame_count <= 0:
+        raise ValueError("frame_count 必须大于 0")
+    nav = NavAidBLE()
+    video = BLEVideoStream(nav)
+    sent = 0
+    try:
+        while frame_count is None or sent < frame_count:
+            if video.poll():
+                sent += 1
+                print("已向 BLE 提交完整视频帧数", sent)
+            time.sleep_ms(CHUNK_DELAY_MS)
+        return sent
+    finally:
+        try:
+            video.close()
+        finally:
+            nav.close()

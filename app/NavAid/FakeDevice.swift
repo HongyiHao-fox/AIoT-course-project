@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 final class FakeDevice {
     private let chunkSize = 180
@@ -6,6 +7,8 @@ final class FakeDevice {
     private weak var bridge: Bridge?
     private var pending: Task<Void, Never>?
     private var lastNav = ""
+    private var frameID: UInt16 = 0
+    private var speakerClips = SpeakerAssembler()
 
     init(bridge: Bridge) {
         self.bridge = bridge
@@ -23,18 +26,22 @@ final class FakeDevice {
         }
     }
 
+    // 和真 ESP32 一样：把测试图片缩成 160×120 RGB565，按 VIDEO 格式分包发送
     func sendTestImage() {
         guard let url = Bundle.main.url(forResource: "test_image", withExtension: "jpg"),
-              let jpeg = try? Data(contentsOf: url) else {
+              let image = UIImage(contentsOfFile: url.path)?.cgImage,
+              let pixels = RGB565.encode(
+                  image, width: VideoFramer.width, height: VideoFramer.height,
+                  bigEndian: !UserDefaults.standard.bool(forKey: Bridge.swapColorBytesKey)
+              ) else {
             bridge?.addLog("找不到 test_image.jpg，无法模拟拍照")
             return
         }
-        bridge?.addLog("模拟拍照：发送测试图片")
-        sendLine(["t": "img_start", "bytes": jpeg.count])
-        for offset in stride(from: 0, to: jpeg.count, by: chunkSize) {
-            bridge?.receiveImage(jpeg.subdata(in: offset..<min(offset + chunkSize, jpeg.count)))
+        bridge?.addLog("模拟拍照：发送一帧测试视频")
+        frameID &+= 1
+        for packet in RGB565.packets(pixels, frameID: frameID, maxNotify: chunkSize) {
+            bridge?.receiveVideo(packet)
         }
-        sendLine(["t": "img_end"])
     }
 
     func stop() {
@@ -53,6 +60,16 @@ final class FakeDevice {
             bridge?.receiveAudio(pcm.subdata(in: offset..<min(offset + chunkSize, pcm.count)))
         }
         sendLine(["t": "audio_end"])
+    }
+
+    // 和真 ESP32 一样按 182 字节一包接收、拼出语音片段
+    func receiveSpeaker(_ stream: Data) {
+        for chunk in SpeakerStream.chunks(stream, size: 182) {
+            for clip in speakerClips.append(chunk) {
+                let seconds = Double(clip.pcm.count) / Double(clip.sampleRate * 2)
+                bridge?.addLog(String(format: "→ ESP32 扬声器：语音 #%d，%.1f 秒，%d 字节", clip.id, seconds, clip.pcm.count))
+            }
+        }
     }
 
     func receive(_ message: [String: Any]) {

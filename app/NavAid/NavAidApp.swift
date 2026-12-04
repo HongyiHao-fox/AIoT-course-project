@@ -1,6 +1,6 @@
 import SwiftUI
 
-@main struct MyApp: App {
+@main struct NavAidApp: App {
     init() {
         _ = Bridge.shared
     }

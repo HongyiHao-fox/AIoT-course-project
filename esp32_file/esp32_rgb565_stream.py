@@ -1,9 +1,6 @@
-"""采集 Freenove ESP32-S3 CAM 的 GC0308 RGB565 画面并上传。"""
+"""采集 Freenove ESP32-S3 CAM 的 GC0308 RGB565 画面并通过 NavAid BLE 发送。"""
 
-import gc
 import time
-
-from board_network import connect_wifi, open_connection, read_body, read_headers, send_all
 
 WIDTH = 160
 HEIGHT = 120
@@ -63,90 +60,65 @@ def capture_frame():
         camera.deinit()
 
 
-def upload_frame(connection, frame, host, port, path="/upload", token=""):
-    """上传一帧，返回 HTTP 确认耗时、服务端处理耗时及连接是否可复用。"""
-    if len(frame) != FRAME_BYTES:
-        raise ValueError("RGB565 帧长度应为 {} 字节".format(FRAME_BYTES))
-    request = (
-        "POST %s HTTP/1.1\r\n"
-        "Host: %s:%d\r\n"
-        "Content-Type: application/octet-stream\r\n"
-        "Content-Length: %d\r\n"
-        "X-Frame-Width: %d\r\n"
-        "X-Frame-Height: %d\r\n"
-        "X-Device-Token: %s\r\n"
-        "Connection: keep-alive\r\n\r\n"
-    ) % (path, host, port, len(frame), WIDTH, HEIGHT, token)
+class BLEVideoStream:
+    """主循环每次轮询最多发送一个分包，留出时间处理按键和 UART。"""
 
-    started = time.ticks_us()
-    send_all(connection, request.encode())
-    send_all(connection, frame)
-    status, headers = read_headers(connection)
-    if status not in (200, 204):
-        raise OSError("上传 RGB565 失败，HTTP {}".format(status))
+    def __init__(self, nav):
+        self.nav = nav
+        self.camera = None
+        self.session = None
+        self.frame = None
+        self.frame_id = 0
+        self.offset = 0
+        self.retry_at = None
+        self.retries = 0
 
-    length = headers.get(b"content-length")
-    transferable = b"transfer-encoding" not in headers
-    if status == 200 and length is not None and transferable:
-        read_body(connection, int(length), discard=True)
-    reusable = (
-        headers.get(b"connection", b"").lower() != b"close"
-        and (status == 204 or (length is not None and transferable))
-    )
-    return time.ticks_diff(time.ticks_us(), started), headers.get(b"x-frame-processing-us"), reusable
+    def close(self):
+        self.frame = None
+        self.retry_at = None
+        self.retries = 0
+        if self.camera is not None:
+            camera = self.camera
+            self.camera = None
+            camera.deinit()
 
+    def poll(self):
+        """已连接时连续采集。整帧的最后一个分包提交给 BLE 后返回 True。"""
+        if self.session != self.nav.session or self.nav.conn is None:
+            self.close()
+            self.session = self.nav.session
+        if self.nav.conn is None:
+            return False
+        now = time.ticks_ms()
+        if self.retry_at is not None and time.ticks_diff(now, self.retry_at) < 0:
+            return False
+        self.retry_at = None
 
-def stream_frames(host, port=80, *, ssid=None, password="", use_tls=False,
-                  path="/upload", token="", frame_count=None, interval_ms=100):
-    """持续上传，或达到 frame_count 后返回已确认的帧数。"""
-    if frame_count is not None and frame_count <= 0:
-        raise ValueError("frame_count 必须大于 0")
-    if interval_ms < 0:
-        raise ValueError("interval_ms 不能为负数")
-
-    import camera
-
-    uploaded = 0
-    connection = None
-    camera_started = False
-    camera_ready = False
-    try:
-        while frame_count is None or uploaded < frame_count:
-            try:
-                if connection is None:
-                    connect_wifi(ssid, password)
-                    if not camera_ready:
-                        camera_started = True
-                        configure_camera(camera)
-                        camera_ready = True
-                    connection = open_connection(host, port, timeout=15, use_tls=use_tls)
-
-                frame = _read_frame(camera)
-                elapsed, processing, reusable = upload_frame(connection, frame, host, port, path, token)
-                del frame
-                uploaded += 1
-                if uploaded == 1 or uploaded % 10 == 0:
-                    print("帧数", uploaded, "确认耗时(ms)", elapsed / 1000,
-                          "服务端处理耗时(us)", processing)
-                if not reusable:
-                    connection.close()
-                    connection = None
-                time.sleep_ms(interval_ms)
-            except OSError as error:
-                if frame_count is not None:
-                    raise
-                if connection is not None:
-                    connection.close()
-                    connection = None
-                gc.collect()
-                print("正在重连", error)
-                time.sleep(2)
-    finally:
         try:
-            if connection is not None:
-                connection.close()
-        finally:
-            if camera_started:
-                camera.deinit()
+            if self.camera is None:
+                import camera
+                self.camera = camera
+                configure_camera(camera)
+            if self.frame is None:
+                self.frame = memoryview(_read_frame(self.camera))
+                self.frame_id = (self.frame_id + 1) & 0xffff
+                self.offset = 0
+            self.offset += self.nav.send_video_chunk(
+                self.frame, self.frame_id, self.offset, self.session,
+            )
+        except (OSError, MemoryError, ImportError) as error:
+            if self.frame is not None and self.retries < 3:
+                # BLE 队列暂满时保留偏移，稍后重试同一包。
+                self.retries += 1
+                self.retry_at = time.ticks_add(now, 50)
+            else:
+                print("摄像头或 BLE 暂不可用，稍后重新采集", error)
+                self.close()
+                self.retry_at = time.ticks_add(now, 1000)
+            return False
 
-    return uploaded
+        self.retries = 0
+        if self.offset == len(self.frame):
+            self.frame = None
+            return True
+        return False
