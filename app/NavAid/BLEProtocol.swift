@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // 蓝牙协议（和 docs/ble_protocol.md、ESP32 固件保持一致）
@@ -8,8 +9,8 @@ enum NavAidBLE {
     static let txUUID = "81E9E9B4-88EE-46F0-BB3F-BB276BBB7939"
     /// ESP32 → iPhone：录音的原始 PCM 数据（notify）
     static let audioUUID = "72AF6DDF-3A78-489A-8D63-D5432587E214"
-    /// ESP32 → iPhone：摄像头拍的 JPEG 图片（notify）
-    static let imageUUID = "D76F0B2A-B88F-42E8-9B21-169587F99864"
+    /// ESP32 → iPhone：摄像头的 RGB565 视频分包，每包开头 6 字节包头（notify）
+    static let videoUUID = "67B1D4F3-E28C-48B6-9C13-4D96B137F470"
     /// iPhone → ESP32：JSON 消息，每条以 \n 结尾（write）
     static let rxUUID = "B1563454-43C7-4E07-AC64-5E5B8706901C"
 }
@@ -94,41 +95,125 @@ struct AudioCollector {
     }
 }
 
-/// 给原始 PCM 加上 44 字节的 WAV 文件头，云端就能直接识别
-// 收集 ESP32 发来的一张图片：img_start → 很多 JPEG 数据块 → img_end
-struct ImageCollector {
+// VIDEO 特征的组帧：每包 = 帧号、帧内偏移、整帧长度（都是小端 UInt16）+ RGB565 数据
+struct VideoFramer {
+    static let width = 160
+    static let height = 120
+    static let frameBytes = width * height * 2
+    static let headerBytes = 6
+
     struct Frame {
-        let jpeg: Data
-        let expectedBytes: Int?
-        /// 从 img_start 到 img_end 用了多久（蓝牙传输时间）
-        let transferSeconds: Double
+        let id: UInt16
+        let pixels: Data
     }
 
-    private(set) var isActive = false
-    private var expectedBytes: Int?
-    private var started = Date()
-    private var jpeg = Data()
-    let maxBytes = 500_000
+    private var frameID: UInt16?
+    private var buffer = Data()
+    // 收了一半就断掉、被丢弃的帧数
+    private(set) var dropped = 0
 
-    mutating func start(_ message: [String: Any]) {
-        expectedBytes = message["bytes"] as? Int
-        jpeg.removeAll(keepingCapacity: true)
-        started = Date()
-        isActive = true
+    mutating func append(_ packet: Data) -> Frame? {
+        let bytes = [UInt8](packet)
+        guard bytes.count > Self.headerBytes else { return nil }
+        let id = UInt16(bytes[0]) | UInt16(bytes[1]) << 8
+        let offset = Int(bytes[2]) | Int(bytes[3]) << 8
+        let total = Int(bytes[4]) | Int(bytes[5]) << 8
+        let payload = bytes[Self.headerBytes...]
+        guard total == Self.frameBytes, offset + payload.count <= total else {
+            discard()
+            return nil
+        }
+        if offset == 0 {
+            discard()
+            frameID = id
+        } else if frameID != id || offset != buffer.count {
+            // 缺包或乱序：丢掉半帧，等下一帧的首包（刚订阅时收到帧中间的包也走这里）
+            discard()
+            return nil
+        }
+        buffer.append(contentsOf: payload)
+        guard buffer.count == total else { return nil }
+        let frame = Frame(id: id, pixels: buffer)
+        frameID = nil
+        buffer = Data()
+        return frame
     }
 
-    mutating func append(_ chunk: Data) {
-        guard isActive, jpeg.count + chunk.count <= maxBytes else { return }
-        jpeg.append(chunk)
+    mutating func reset() {
+        frameID = nil
+        buffer.removeAll()
     }
 
-    mutating func finish() -> Frame? {
-        guard isActive else { return nil }
-        isActive = false
-        return Frame(jpeg: jpeg, expectedBytes: expectedBytes, transferSeconds: Date().timeIntervalSince(started))
+    private mutating func discard() {
+        if frameID != nil && !buffer.isEmpty { dropped += 1 }
+        reset()
     }
 }
 
+// RGB565 每个像素 2 字节：5 位红、6 位绿、5 位蓝。bigEndian = 高字节在前（ESP32 摄像头驱动的常见顺序）
+enum RGB565 {
+    static func image(_ pixels: Data, width: Int, height: Int, bigEndian: Bool) -> CGImage? {
+        let count = width * height
+        guard pixels.count == count * 2 else { return nil }
+        var rgba = [UInt8](repeating: 255, count: count * 4)
+        pixels.withUnsafeBytes { raw in
+            let src = raw.bindMemory(to: UInt8.self)
+            for i in 0..<count {
+                let first = UInt16(src[2 * i]), second = UInt16(src[2 * i + 1])
+                let value = bigEndian ? first << 8 | second : second << 8 | first
+                let r = UInt8(value >> 11 & 0x1F), g = UInt8(value >> 5 & 0x3F), b = UInt8(value & 0x1F)
+                rgba[4 * i] = r << 3 | r >> 2
+                rgba[4 * i + 1] = g << 2 | g >> 4
+                rgba[4 * i + 2] = b << 3 | b >> 2
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData) else { return nil }
+        return CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )
+    }
+
+    // 把任意图片缩放成 RGB565（模拟 ESP32 摄像头用）
+    static func encode(_ image: CGImage, width: Int, height: Int, bigEndian: Bool) -> Data? {
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = rgba.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        var pixels = Data(capacity: width * height * 2)
+        for i in 0..<(width * height) {
+            let value = UInt16(rgba[4 * i] >> 3) << 11 | UInt16(rgba[4 * i + 1] >> 2) << 5 | UInt16(rgba[4 * i + 2] >> 3)
+            let high = UInt8(value >> 8), low = UInt8(value & 0xFF)
+            pixels.append(contentsOf: bigEndian ? [high, low] : [low, high])
+        }
+        return pixels
+    }
+
+    // 按固件 send_video_chunk 的格式切包
+    static func packets(_ pixels: Data, frameID: UInt16, maxNotify: Int = 180) -> [Data] {
+        let capacity = maxNotify - VideoFramer.headerBytes
+        return stride(from: 0, to: pixels.count, by: capacity).map { offset in
+            var packet = Data()
+            packet.appendLittleEndian(frameID)
+            packet.appendLittleEndian(UInt16(offset))
+            packet.appendLittleEndian(UInt16(pixels.count))
+            packet.append(pixels.subdata(in: offset..<min(offset + capacity, pixels.count)))
+            return packet
+        }
+    }
+}
+
+/// 给原始 PCM 加上 44 字节的 WAV 文件头，云端就能直接识别
 enum WAV {
     static func wrap(pcm: Data, sampleRate: Int, bitsPerSample: Int, channels: Int) -> Data {
         let blockAlign = channels * bitsPerSample / 8

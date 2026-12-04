@@ -24,7 +24,7 @@ final class BLEManager: NSObject, ObservableObject {
 
     var onTX: ((Data) -> Void)?
     var onAudio: ((Data) -> Void)?
-    var onImage: ((Data) -> Void)?
+    var onVideo: ((Data) -> Void)?
     var onReadyChange: ((Bool) -> Void)?
 
     private static let chosenIDKey = "esp32DeviceID"
@@ -33,7 +33,7 @@ final class BLEManager: NSObject, ObservableObject {
     private let serviceID = CBUUID(string: NavAidBLE.serviceUUID)
     private let txID = CBUUID(string: NavAidBLE.txUUID)
     private let audioID = CBUUID(string: NavAidBLE.audioUUID)
-    private let imageID = CBUUID(string: NavAidBLE.imageUUID)
+    private let videoID = CBUUID(string: NavAidBLE.videoUUID)
     private let rxID = CBUUID(string: NavAidBLE.rxUUID)
 
     private var central: CBCentralManager!
@@ -304,7 +304,7 @@ extension BLEManager: CBPeripheralDelegate {
             status = "设备上没有导航服务，请检查 ESP32 固件"
             return
         }
-        peripheral.discoverCharacteristics([txID, audioID, imageID, rxID], for: service)
+        peripheral.discoverCharacteristics([txID, audioID, videoID, rxID], for: service)
     }
 
     func peripheral(
@@ -314,7 +314,7 @@ extension BLEManager: CBPeripheralDelegate {
     ) {
         for characteristic in service.characteristics ?? [] {
             switch characteristic.uuid {
-            case txID, audioID, imageID:
+            case txID, audioID, videoID:
                 peripheral.setNotifyValue(true, for: characteristic)
             case rxID:
                 rx = characteristic
@@ -337,8 +337,8 @@ extension BLEManager: CBPeripheralDelegate {
             onTX?(value)
         case audioID:
             onAudio?(value)
-        case imageID:
-            onImage?(value)
+        case videoID:
+            onVideo?(value)
         default:
             break
         }

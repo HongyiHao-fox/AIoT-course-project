@@ -18,6 +18,8 @@ final class Bridge: ObservableObject {
     static let simulateKey = "simulateDevice"
     /// 位置来源："phone" = iPhone 的 GPS（默认），"esp32" = ESP32 的 GPS 模块
     static let locationSourceKey = "locationSource"
+    /// 视频颜色不对（红蓝颠倒、花屏）时打开：RGB565 按低字节在前解析
+    static let swapColorBytesKey = "swapColorBytes"
 
     private static let statusText = [
         "ok": "正常",
@@ -40,10 +42,10 @@ final class Bridge: ObservableObject {
     @Published private(set) var simulating = false
     @Published private(set) var log: [LogEntry] = []
 
-    // 摄像头：ESP32 拍的最新一张图和在 iPhone 上识别出的障碍物
+    // 摄像头：ESP32 视频的最新一帧和在 iPhone 上识别出的障碍物
     @Published private(set) var cameraImage: UIImage?
     @Published private(set) var obstacles: [Obstacle] = []
-    @Published private(set) var cameraStatus = "还没有收到 ESP32 的图片"
+    @Published private(set) var cameraStatus = "还没有收到 ESP32 的视频"
 
     enum Mode: String, Hashable {
         case real, test
@@ -54,7 +56,11 @@ final class Bridge: ObservableObject {
 
     private var framer = LineFramer()
     private var audio = AudioCollector()
-    private var images = ImageCollector()
+    private var video = VideoFramer()
+    private var framesReceived = 0
+    private var busyDrops = 0
+    private var frameTimes: [Date] = []
+    private var lastDetectMilliseconds: Double?
     private let detector = ObstacleDetector()
     private var detecting = false
     private var lastObstacleSummary: String?
@@ -81,10 +87,13 @@ final class Bridge: ObservableObject {
     private init() {
         ble.onTX = { [weak self] chunk in self?.receiveTX(chunk) }
         ble.onAudio = { [weak self] chunk in self?.receiveAudio(chunk) }
-        ble.onImage = { [weak self] chunk in self?.receiveImage(chunk) }
+        ble.onVideo = { [weak self] packet in self?.receiveVideo(packet) }
         ble.onReadyChange = { [weak self] ready in
             guard let self else { return }
             self.addLog(ready ? "ESP32 已连接" : "ESP32 已断开")
+            // 断线时丢掉没收完的半帧
+            self.video.reset()
+            self.frameTimes.removeAll()
             if ready {
                 self.framer.reset()
                 // 真的 ESP32 连上了，就不再模拟
@@ -170,10 +179,6 @@ final class Bridge: ObservableObject {
             addLog("正在接收录音…")
         case "audio_end":
             finishAudio()
-        case "img_start":
-            images.start(message)
-        case "img_end":
-            finishImage()
         default:
             // 其他消息（以后的新传感器）原样交给云端处理
             relay { try await $0.sendMessage(line) }
@@ -190,33 +195,40 @@ final class Bridge: ObservableObject {
         relay({ try await $0.sendMessage(line) }, done: { [weak self] in self?.gpsInFlight = false })
     }
 
-    // IMAGE 特征收到的图片数据
-    func receiveImage(_ chunk: Data) {
-        images.append(chunk)
+    // VIDEO 特征收到的一包：拼满一帧就交给 YOLO
+    func receiveVideo(_ packet: Data) {
+        let droppedBefore = video.dropped
+        let frame = video.append(packet)
+        if video.dropped != droppedBefore { updateVideoStatus() }
+        if let frame { handleFrame(frame) }
     }
 
-    // 收完一张图：在 iPhone 上跑 YOLO，结果显示在屏幕上并发给 ESP32
-    private func finishImage() {
-        guard let frame = images.finish() else { return }
-        guard let image = UIImage(data: frame.jpeg), let cgImage = image.cgImage else {
-            let expected = frame.expectedBytes.map { " / \($0)" } ?? ""
-            addLog("图片解码失败：收到 \(frame.jpeg.count)\(expected) 字节")
+    private func handleFrame(_ frame: VideoFramer.Frame) {
+        framesReceived += 1
+        frameTimes.append(Date())
+        if frameTimes.count > 6 { frameTimes.removeFirst(frameTimes.count - 6) }
+        let bigEndian = !UserDefaults.standard.bool(forKey: Self.swapColorBytesKey)
+        guard let cgImage = RGB565.image(
+            frame.pixels, width: VideoFramer.width, height: VideoFramer.height, bigEndian: bigEndian
+        ) else {
+            addLog("视频帧 \(frame.id) 转换失败")
             return
         }
-        // 上一张还在识别就丢掉这张，避免越积越多
-        guard !detecting else { return }
+        // 上一帧还在识别就跳过这一帧，避免越积越多
+        guard !detecting else {
+            busyDrops += 1
+            updateVideoStatus()
+            return
+        }
         detecting = true
         Task {
             defer { detecting = false }
             do {
                 let result = try await detector.detect(cgImage)
-                cameraImage = image
+                cameraImage = UIImage(cgImage: cgImage)
                 obstacles = result.obstacles
-                cameraStatus = String(
-                    format: "%d×%d，%.0f KB，蓝牙传输 %.1f 秒，识别 %.0f 毫秒",
-                    cgImage.width, cgImage.height, Double(frame.jpeg.count) / 1024,
-                    frame.transferSeconds, result.milliseconds
-                )
+                lastDetectMilliseconds = result.milliseconds
+                updateVideoStatus()
                 sendToDevice(Self.obstacleMessage(result.obstacles))
                 let summary = result.obstacles.prefix(3).map { "\($0.name)（\($0.positionName)）" }
                     .joined(separator: "、")
@@ -229,6 +241,19 @@ final class Bridge: ObservableObject {
                 addLog(cameraStatus)
             }
         }
+    }
+
+    private func updateVideoStatus() {
+        var parts = ["\(VideoFramer.width)×\(VideoFramer.height)"]
+        if let first = frameTimes.first, let last = frameTimes.last, frameTimes.count > 1 {
+            let fps = Double(frameTimes.count - 1) / max(last.timeIntervalSince(first), 0.001)
+            parts.append(String(format: "%.1f 帧/秒", fps))
+        }
+        parts.append("已收 \(framesReceived) 帧")
+        if video.dropped > 0 { parts.append("缺包丢弃 \(video.dropped)") }
+        if busyDrops > 0 { parts.append("识别忙跳过 \(busyDrops)") }
+        if let lastDetectMilliseconds { parts.append(String(format: "识别 %.0f 毫秒", lastDetectMilliseconds)) }
+        cameraStatus = parts.joined(separator: " · ")
     }
 
     // 发给 ESP32 的障碍物消息：最多 3 个，按框的大小（远近）排序。

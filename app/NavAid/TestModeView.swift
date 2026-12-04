@@ -35,7 +35,7 @@ struct TestModeView: View {
                 )
                 if bridge.simulating {
                     Button("模拟按键：重新发送录音") { bridge.resendSimulatedRecording() }
-                    Button("模拟拍照：发送测试图片") { bridge.sendSimulatedImage() }
+                    Button("模拟摄像头：发送一帧测试视频") { bridge.sendSimulatedImage() }
                 }
             } footer: {
                 Text("没有 ESP32 时打开：App 假装 ESP32 的按键被按下并发送测试录音（\"Take me to the Butler Library\"），再发送一张测试街景图片。真的 ESP32 一连上就会自动关掉。")
