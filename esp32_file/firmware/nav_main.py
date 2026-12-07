@@ -1,5 +1,6 @@
 """ESP32-S3 开机入口。通过 NavAid BLE 发送画面、录音和超声波距离，轮询 LD2451。"""
 
+import os
 import time
 
 from drivers.camera_stream import BLEVideoStream
@@ -37,6 +38,8 @@ def _measure_distance(sensor_id, pins):
 
 def _send_recording(nav, request_id, session, should_stop):
     pcm_bytes = RATE * RECORD_SECONDS * 2
+    if os.stat(WAV_PATH)[6] != 44 + pcm_bytes:
+        raise OSError("录音文件长度不符")
     with open(WAV_PATH, "rb") as wav:
         wav.seek(44)  # record_wav() 写入的固定 PCM WAV 文件头。
         nav.send_json({
@@ -55,8 +58,21 @@ def _send_recording(nav, request_id, session, should_stop):
             print("录音已发给手机，等待返回路线")
 
 
+def _record_and_send(nav, request_id, session, source, recording_interrupted, should_stop):
+    def on_ready():
+        if source == "app":
+            nav.send_json({"t": "record", "state": "start", "seconds": RECORD_SECONDS},
+                          session=session)
+        print("开始录音，请说出目的地")
+
+    record_wav(WAV_PATH, seconds=RECORD_SECONDS, channel=MIC_CHANNEL,
+               should_stop=recording_interrupted, on_ready=on_ready)
+    if not recording_interrupted():
+        _send_recording(nav, request_id, session, should_stop)
+
+
 def _want_recording(nav, pressed, audio_running, emergency_busy):
-    """按了录音键，或 App 发来 {"t":"record"}：返回 True 表示现在开始录音。App 的请求会收到 start 或 busy。"""
+    """允许录音时返回触发来源，供预热结束时回复 App。"""
     requested = nav.record_pending
     nav.record_pending = False
     # 正在录音或发送录音时音频线程占着 TX，不回复；App 等不到回复会自己提示
@@ -69,7 +85,7 @@ def _want_recording(nav, pressed, audio_running, emergency_busy):
     if nav.conn is None:
         print("请先用手机连接 NavAid")
         return False
-    return not requested or _send_record_state(nav, "start", seconds=RECORD_SECONDS)
+    return "app" if requested else "button"
 
 
 def _send_record_state(nav, state, **fields):
@@ -130,17 +146,14 @@ def main():
     def should_stop():
         return stopping
 
-    def recording_interrupted():
-        return stopping or cancel_recording
-
-    def run_audio(request_id, session):
+    def run_audio(request_id, session, source):
         nonlocal audio_running
+
+        def recording_interrupted():
+            return stopping or cancel_recording or nav.conn is None or nav.session != session
+
         try:
-            print("开始录音，请说出目的地")
-            record_wav(WAV_PATH, seconds=RECORD_SECONDS, channel=MIC_CHANNEL,
-                       should_stop=recording_interrupted)
-            if not recording_interrupted():
-                _send_recording(nav, request_id, session, should_stop)
+            _record_and_send(nav, request_id, session, source, recording_interrupted, should_stop)
         except Exception as error:
             print("录音或 BLE 发送失败", error)
         finally:
@@ -219,14 +232,16 @@ def main():
             if raw != stable and time.ticks_diff(now, changed_at) >= BUTTON_DEBOUNCE_MS:
                 stable = raw
                 pressed = not stable
-            if _want_recording(nav, pressed, audio_running, emergency_busy):
+            session = nav.session
+            source = _want_recording(nav, pressed, audio_running, emergency_busy)
+            if source:
                 video.close()
                 speaker.interrupt()
                 request_id += 1
                 cancel_recording = False
                 audio_running = True
                 try:
-                    _thread.start_new_thread(run_audio, (request_id, nav.session))
+                    _thread.start_new_thread(run_audio, (request_id, session, source))
                 except BaseException as error:
                     audio_running = False
                     if not isinstance(error, Exception):
