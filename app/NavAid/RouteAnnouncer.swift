@@ -204,10 +204,17 @@ struct RouteAnnouncer {
     // MARK: - 英文句子
 
     static func overview(_ name: String?, leftM: Int) -> String {
-        let minutes = max(1, Int((Double(leftM) / metersPerMinute).rounded()))
-        let time = minutes == 1 ? "about 1 minute" : "about \(minutes) minutes"
         let target = name.map { "Route to \($0)" } ?? "Route ready"
-        return "\(target): \(distanceText(leftM)), \(time)."
+        return "\(target): \(distanceText(leftM)), \(durationText(leftM))."
+    }
+
+    // 一小时以内说分钟；再长说小时，分钟按 5 分钟取整（about 2 hours 10 minutes）
+    static func durationText(_ meters: Int) -> String {
+        let minutes = max(1, Int((Double(meters) / metersPerMinute).rounded()))
+        guard minutes >= 60 else { return minutes == 1 ? "about 1 minute" : "about \(minutes) minutes" }
+        let rounded = Int((Double(minutes) / 5).rounded()) * 5
+        let hours = rounded / 60 == 1 ? "1 hour" : "\(rounded / 60) hours"
+        return rounded % 60 == 0 ? "about \(hours)" : "about \(hours) \(rounded % 60) minutes"
     }
 
     // 100 米以内按 5 米取整，1 公里以内按 10 米，再远用公里

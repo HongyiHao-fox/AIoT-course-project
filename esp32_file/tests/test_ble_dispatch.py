@@ -50,6 +50,15 @@ def test_lines_split_across_writes_and_other_messages_go_to_navigation(nav):
     assert nav.navigation == [{"t": "nav", "status": "ok", "now": "Turn left onto Broadway"}]
 
 
+def test_app_nav_message_is_not_printed_as_an_old_cloud_result(capsys):
+    from navaid.ble import _print_received
+
+    _print_received({"t": "nav", "status": "ok", "trip": "L1", "route": 1, "step": 0, "now": "Head south"})
+    assert "字段无效" not in capsys.readouterr().out
+    _print_received({"status": "ok", "route": {"distance_m": 120, "steps": []}})
+    assert "步行总距离 120 米" in capsys.readouterr().out
+
+
 def test_speech_commands_without_a_connection_are_ignored(nav):
     nav.speech = None
     nav._receive(b'{"t":"speech_cancel","ids":[1]}\n{"t":"speech_cancel","id":1,"sent":20}\n')

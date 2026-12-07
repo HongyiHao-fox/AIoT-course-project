@@ -47,10 +47,20 @@ iPhone App（app/NavAid）
 
 ## 测试结果（2026-12-06）
 
-- `app/Tests/run_tests.sh`：Swift 131 项全部通过，固件回放 27 项全部通过；`pytest server voice_recognized` 26 项通过
+- `app/Tests/run_tests.sh`：Swift 134 项全部通过，固件回放 28 项全部通过；`pytest server voice_recognized` 26 项通过
 - iOS 模拟器编译通过，没有警告
 - 真实 Whisper 识别 `app/legacy/simulation/test_audio.wav`："Take me to the Butler Library" → 云端（假的 Google）回 dest ok + nav ok，Google 请求都是 en-US
-- 还没在真机上验证：Xcode 真机运行、真实 GPS 步行、ESP32 喇叭试听、紧急提示音（文件要自己生成，见 `esp32_file/README.md`）
+- 还没在真机上验证：真实 GPS 步行、紧急提示音（文件要自己生成，见 `esp32_file/README.md`）
+
+### 真机测试（2026-12-06，测试模式，输入目的地）
+
+- 正常：ESP32 固件协议 v2；英文语音从 ESP32 喇叭播出；紧急告警打断路线语音，解除后从句首重播；换目的地时，iPhone 和 ESP32 上的旧语音都被停掉、取消，然后播新路线
+- 问题：两次「ESP32 已断开」，都在 ESP32 刚开始播一句较长的路线语音时。App 只有点按钮才会断开，所以问题在板子那边，原因还不知道
+- 已改：
+  - 超过一小时的路程说 "about 2 hours 10 minutes"，不再说 "about 130 minutes"
+  - 固件 `_print_received`：App 发的 nav 消息不再被当成旧云端结果打印（以前串口会打出「字段无效」）
+  - App 日志在「ESP32 已断开」后面加一行「ESP32 断开原因：…」：「突然没信号」是板子重启、掉电或卡住；「主动断开」是固件 `main()` 出错退出
+- 下一步：板子接电脑，用 Thonny 看断开那一刻的串口输出；记下板子断开后会不会自己连回来、用什么供电
 
 ## 待办（按顺序）
 

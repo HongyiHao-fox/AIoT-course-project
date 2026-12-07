@@ -106,6 +106,7 @@ final class Bridge: ObservableObject {
         ble.onVideo = { [weak self] packet in self?.receiveVideo(packet) }
         ble.onClipSent = { [weak self] id in self?.voice.device.clipSent(id) }
         ble.clipMayFinish = { [weak self] id in self?.voice.device.mayFinish(id) ?? true }
+        ble.onDisconnect = { [weak self] reason in self?.addLog("ESP32 断开原因：\(reason)") }
         ble.onReadyChange = { [weak self] ready in
             guard let self else { return }
             self.addLog(ready ? "ESP32 已连接" : "ESP32 已断开")
