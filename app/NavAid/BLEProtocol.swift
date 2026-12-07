@@ -41,9 +41,9 @@ struct LineFramer {
 }
 
 enum DeviceMessage {
-    /// 字典 -> 一行 JSON（带 \n）
+    /// 字典 -> 一行 JSON（带 \n）。键按字母排序，同样的消息每次编码都一样
     static func encode(_ message: [String: Any]) -> Data {
-        var data = (try? JSONSerialization.data(withJSONObject: message)) ?? Data("{}".utf8)
+        var data = (try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])) ?? Data("{}".utf8)
         data.append(0x0A)
         return data
     }
@@ -60,6 +60,9 @@ struct AudioCollector {
         let receivedBytes: Int
         let expectedBytes: Int?
         let seconds: Double
+        // 音量，占满量程的比例（0…1）：峰值和均方根。只算 16 位录音
+        let peak: Double
+        let rms: Double
     }
 
     private(set) var isActive = false
@@ -88,11 +91,14 @@ struct AudioCollector {
         guard isActive else { return nil }
         isActive = false
         let bytesPerSecond = Double(sampleRate * channels * bitsPerSample / 8)
+        let level = bitsPerSample == 16 ? WAV.level(pcm16: pcm) : (peak: 0, rms: 0)
         return Clip(
             wav: WAV.wrap(pcm: pcm, sampleRate: sampleRate, bitsPerSample: bitsPerSample, channels: channels),
             receivedBytes: pcm.count,
             expectedBytes: expectedBytes,
-            seconds: bytesPerSecond > 0 ? Double(pcm.count) / bytesPerSecond : 0
+            seconds: bytesPerSecond > 0 ? Double(pcm.count) / bytesPerSecond : 0,
+            peak: level.peak,
+            rms: level.rms
         )
     }
 }
@@ -177,42 +183,6 @@ enum RGB565 {
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
         )
     }
-
-    // 把任意图片缩放成 RGB565（模拟 ESP32 摄像头用）
-    static func encode(_ image: CGImage, width: Int, height: Int, bigEndian: Bool) -> Data? {
-        var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        let drawn = rgba.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-            ) else { return false }
-            context.interpolationQuality = .medium
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        guard drawn else { return nil }
-        var pixels = Data(capacity: width * height * 2)
-        for i in 0..<(width * height) {
-            let value = UInt16(rgba[4 * i] >> 3) << 11 | UInt16(rgba[4 * i + 1] >> 2) << 5 | UInt16(rgba[4 * i + 2] >> 3)
-            let high = UInt8(value >> 8), low = UInt8(value & 0xFF)
-            pixels.append(contentsOf: bigEndian ? [high, low] : [low, high])
-        }
-        return pixels
-    }
-
-    // 按固件 send_video_chunk 的格式切包
-    static func packets(_ pixels: Data, frameID: UInt16, maxNotify: Int = 180) -> [Data] {
-        let capacity = maxNotify - VideoFramer.headerBytes
-        return stride(from: 0, to: pixels.count, by: capacity).map { offset in
-            var packet = Data()
-            packet.appendLittleEndian(frameID)
-            packet.appendLittleEndian(UInt16(offset))
-            packet.appendLittleEndian(UInt16(pixels.count))
-            packet.append(pixels.subdata(in: offset..<min(offset + capacity, pixels.count)))
-            return packet
-        }
-    }
 }
 
 // SPEAKER 特征的一段语音：片头 "NVSP"、片段号 UInt16、采样率 UInt16、PCM 字节数 UInt32（小端），后面紧跟 PCM。
@@ -240,53 +210,72 @@ enum SpeakerStream {
             stream.subdata(in: $0..<min($0 + size, stream.count))
         }
     }
+
+    // 片段号：高 2 位是类别（0 路线、1 视觉提醒），低 14 位是序号。
+    // 只有回过 hello v2 的固件才看类别；旧固件当成普通编号
+    static func clipID(sequence: UInt16, kind: SpeechKind) -> UInt16 {
+        kind.rawValue << 14 | (sequence & 0x3FFF)
+    }
 }
 
-// ESP32 端应该做的解析（模拟设备用它检查发出去的数据）
-struct SpeakerAssembler {
-    struct Clip {
-        let id: UInt16
-        let sampleRate: Int
-        let pcm: Data
+// 等着写进 SPEAKER 特征的语音，按片段排队。每包至少 20 字节，所以发出去的第一包总带着完整的 12 字节片头
+struct SpeakerOutbox {
+    private var clips: [(id: UInt16, chunks: [Data], next: Int, sentBytes: Int)] = []
+
+    var isEmpty: Bool { clips.isEmpty }
+
+    // 下一包属于哪一句、是不是这一句的最后一包（只看不取）
+    var upcoming: (id: UInt16, last: Bool)? {
+        clips.first.map { ($0.id, $0.next + 1 == $0.chunks.count) }
     }
 
-    private var buffer = Data()
-    private var header: (id: UInt16, rate: Int, bytes: Int)?
-
-    mutating func append(_ chunk: Data) -> [Clip] {
-        buffer.append(chunk)
-        var clips: [Clip] = []
-        while true {
-            if header == nil {
-                // 找片头；前面不认识的字节丢掉
-                guard let start = buffer.range(of: SpeakerStream.magic)?.lowerBound else {
-                    buffer = Data(buffer.suffix(SpeakerStream.magic.count - 1))
-                    return clips
-                }
-                buffer = Data(buffer[start...])
-                guard buffer.count >= SpeakerStream.headerBytes else { return clips }
-                let b = [UInt8](buffer.prefix(SpeakerStream.headerBytes))
-                let id = UInt16(b[4]) | UInt16(b[5]) << 8
-                let rate = Int(b[6]) | Int(b[7]) << 8
-                let bytes = Int(b[8]) | Int(b[9]) << 8 | Int(b[10]) << 16 | Int(b[11]) << 24
-                header = (id, rate, bytes)
-                buffer = Data(buffer.dropFirst(SpeakerStream.headerBytes))
-            }
-            guard let current = header, buffer.count >= current.bytes else { return clips }
-            clips.append(Clip(id: current.id, sampleRate: current.rate, pcm: Data(buffer.prefix(current.bytes))))
-            buffer = Data(buffer.dropFirst(current.bytes))
-            header = nil
-        }
+    mutating func add(id: UInt16, stream: Data, chunkSize: Int) {
+        let chunks = SpeakerStream.chunks(stream, size: chunkSize)
+        if !chunks.isEmpty { clips.append((id, chunks, 0, 0)) }
     }
 
-    mutating func reset() {
-        buffer.removeAll()
-        header = nil
+    // 下一包；last 表示写完这一包这一段就发完了
+    mutating func next() -> (chunk: Data, id: UInt16, last: Bool)? {
+        guard !clips.isEmpty else { return nil }
+        let id = clips[0].id
+        let chunk = clips[0].chunks[clips[0].next]
+        clips[0].next += 1
+        clips[0].sentBytes += chunk.count
+        let last = clips[0].next == clips[0].chunks.count
+        if last { clips.removeFirst() }
+        return (chunk, id, last)
+    }
+
+    // 停发一段：还没开始发、发了一部分（返回已发字节数，包括片头）、或者已经不在队列里
+    mutating func abort(id: UInt16) -> ClipAbort {
+        guard let index = clips.firstIndex(where: { $0.id == id }) else { return .notQueued }
+        let clip = clips.remove(at: index)
+        return clip.sentBytes > 0 ? .partial(clip.sentBytes) : .unsent
+    }
+
+    mutating func removeAll() {
+        clips.removeAll()
     }
 }
 
 /// 给原始 PCM 加上 44 字节的 WAV 文件头，云端就能直接识别
 enum WAV {
+    // 16 位小端 PCM 的峰值和均方根，占满量程的比例
+    static func level(pcm16 pcm: Data) -> (peak: Double, rms: Double) {
+        let count = pcm.count / 2
+        guard count > 0 else { return (0, 0) }
+        var peak = 0
+        var squares = 0.0
+        pcm.withUnsafeBytes { raw in
+            for index in 0..<count {
+                let sample = Int(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: index * 2, as: Int16.self)))
+                peak = max(peak, abs(sample))
+                squares += Double(sample * sample)
+            }
+        }
+        return (min(1, Double(peak) / 32767), (squares / Double(count)).squareRoot() / 32767)
+    }
+
     static func wrap(pcm: Data, sampleRate: Int, bitsPerSample: Int, channels: Int) -> Data {
         let blockAlign = channels * bitsPerSample / 8
         var wav = Data()

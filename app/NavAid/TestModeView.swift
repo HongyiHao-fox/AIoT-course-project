@@ -4,7 +4,7 @@ struct TestModeView: View {
     @ObservedObject private var bridge = Bridge.shared
     @AppStorage(Bridge.locationSourceKey) private var locationSource = "phone"
     @State private var testDestination = ""
-    @State private var testSpeech = "前方20米，向左转"
+    @State private var testSpeech = "In 20 meters, turn left."
     @State private var showSettings = false
     // 启动参数 -openPhoneCamera YES 直接打开（模拟器测试用）
     @State private var showPhoneCamera = UserDefaults.standard.bool(forKey: "openPhoneCamera")
@@ -26,20 +26,7 @@ struct TestModeView: View {
             } header: {
                 Text("位置")
             } footer: {
-                Text("测试模式也接受模拟位置：模拟器里用 Features > Location 或 app/simulate_walk.sh；真 iPhone 上可以用 Xcode 底部的定位按钮。")
-            }
-
-            Section {
-                Toggle(
-                    "模拟 ESP32 按键和录音",
-                    isOn: Binding(get: { bridge.simulating }, set: { bridge.setSimulation($0) })
-                )
-                if bridge.simulating {
-                    Button("模拟按键：重新发送录音") { bridge.resendSimulatedRecording() }
-                    Button("模拟摄像头：发送一帧测试视频") { bridge.sendSimulatedImage() }
-                }
-            } footer: {
-                Text("没有 ESP32 时打开：App 假装 ESP32 的按键被按下并发送测试录音（\"Take me to the Butler Library\"），再发送一张测试街景图片。真的 ESP32 一连上就会自动关掉。")
+                Text("测试模式也接受 Xcode 底部定位按钮模拟的位置；真实模式不接受。")
             }
 
             Section {
@@ -49,7 +36,7 @@ struct TestModeView: View {
             } header: {
                 Text("路线语音")
             } footer: {
-                Text("把文字合成语音，发给 ESP32 的扬声器；设置里打开「也在 iPhone 上播放」时手机也会读。导航时路线指令会自动朗读。")
+                Text("用英文（en-US）合成语音，发给 ESP32 的扬声器；设置里打开「也在 iPhone 上播放」时手机也会读。导航时路线指令和前方行人、自行车、汽车的提醒会自动朗读。")
             }
 
             CameraSection(bridge: bridge)
@@ -72,22 +59,24 @@ struct TestModeView: View {
                 LabeledContent("状态", value: bridge.cloudStatus)
                 Button("测试连接") { bridge.checkCloud() }
             } header: {
-                Text("云端")
+                Text("导航")
             } footer: {
-                Text("服务器地址和密码在右上角的设置里。")
+                Text("导航方式（iPhone + Google 或云端服务器）、Google 密钥和服务器地址在右上角的设置里。")
             }
 
             Section {
+                RecordButton(bridge: bridge)
                 TextField("输入目的地", text: $testDestination)
                     .accessibilityLabel("测试目的地")
                 Button("发送") {
                     let text = testDestination.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty { bridge.sendTestDestination(text) }
                 }
+                Button("结束导航", role: .destructive) { bridge.endNavigation() }
             } header: {
-                Text("手动输入目的地")
+                Text("目的地")
             } footer: {
-                Text("正常使用时目的地来自 ESP32 的麦克风，这里只在测试时用。")
+                Text("「说目的地」让 ESP32 录 5 秒，和按 ESP32 上的按键一样，用英文说，例如 \"Take me to the Butler Library\"。本机导航在 iPhone 上识别，云端模式由服务器识别。输入框只在测试时用。")
             }
 
             Section("记录") {

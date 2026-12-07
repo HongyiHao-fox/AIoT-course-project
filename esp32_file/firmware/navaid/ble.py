@@ -5,8 +5,8 @@ import json
 import struct
 import time
 
-from navigation import print_navigation
-from speaker_stream import SpeakerStream
+from navaid.navigation import print_navigation
+from navaid.speaker_stream import SpeakerStream
 
 SERVICE = "ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4"
 TX = "81E9E9B4-88EE-46F0-BB3F-BB276BBB7939"
@@ -30,8 +30,8 @@ DISCONNECT_TIMEOUT_MS = 1000
 
 
 def _print_received(message):
-    if isinstance(message, dict) and ("route" in message or
-                                      ("status" in message and "t" not in message)):
+    # App 消息带 "t"，nav.route 是路线编号。旧版云端结果没有 "t"，route 是路线详情。
+    if isinstance(message, dict) and "t" not in message and ("route" in message or "status" in message):
         try:
             print_navigation(message)
         except (AttributeError, KeyError, TypeError) as error:
@@ -56,6 +56,8 @@ class NavAidBLE:
         self.mtu = 23
         self.rx_line = bytearray()
         self.speech = None
+        self.hello_pending = False  # App 发来 hello，主循环负责回复
+        self.record_pending = False  # App 发来 record，主循环当成按了一次录音键
 
         self.ble = bluetooth.BLE()
         self.ble.active(True)
@@ -124,6 +126,8 @@ class NavAidBLE:
             self.conn = data[0]
             self.session += 1
             self.speech = SpeakerStream()
+            self.hello_pending = False
+            self.record_pending = False
             self.mtu = 23
             self.rx_line = bytearray()
             print("iPhone 已连接")
@@ -133,6 +137,8 @@ class NavAidBLE:
             self.rx_line = bytearray()
             self.ble.gatts_read(self.rx)
             self.speech = None
+            self.hello_pending = False
+            self.record_pending = False
             self.ble.gatts_read(self.speaker)
             self._advertise()
 
@@ -167,7 +173,33 @@ class NavAidBLE:
                     except ValueError:
                         print("RX 收到无效的 UTF-8 JSON")
                         continue
-                    self.on_navigation(message)
+                    self._dispatch(message)
+
+    def _dispatch(self, message):
+        # 语音控制直接写进本连接的 SpeakerStream：主循环解析后续语音之前就能看到截断位置。
+        kind = message.get("t") if isinstance(message, dict) else None
+        speech = self.speech
+        if kind == "hello":
+            version = message.get("v")
+            print("收到 BLE 握手，App 协议版本", version)
+            if speech is not None:
+                speech.version = version if isinstance(version, int) else 1
+            self.hello_pending = True
+        elif kind == "record":
+            self.record_pending = True
+        elif kind == "speech_cancel":
+            if speech is None:
+                return
+            clip_id = message.get("id")
+            sent = message.get("sent")
+            if isinstance(clip_id, int) and isinstance(sent, int):
+                speech.cut(clip_id, sent)
+            else:
+                ids = message.get("ids")
+                if isinstance(ids, list):
+                    speech.cancel(i for i in ids if isinstance(i, int))
+        else:
+            self.on_navigation(message)
 
     def _notify(self, handle, data, session):
         conn = self.conn

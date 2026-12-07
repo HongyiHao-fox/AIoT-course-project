@@ -8,6 +8,8 @@
 	<string>连接局域网里的导航服务器（测试用）。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>测试模式里用 iPhone 摄像头实时识别前方的行人、车辆等障碍物。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>把导航设备录下的话（英文）识别成目的地。手机支持时在手机上离线识别。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用你的位置规划步行路线，并在走路时给出导航指令。</string>
 	<key>NSLocationTemporaryUsageDescriptionDictionary</key>

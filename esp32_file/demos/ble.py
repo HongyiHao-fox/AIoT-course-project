@@ -1,6 +1,6 @@
 """验证通过 NavAid BLE 接收完整导航结果及发送通知。"""
 
-from ble_test import NavAidBLE
+from navaid.ble import NavAidBLE
 
 
 def run():

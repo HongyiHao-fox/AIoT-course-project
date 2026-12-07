@@ -24,10 +24,19 @@ final class BLEManager: NSObject, ObservableObject {
     // ESP32 固件有没有扬声器特征（旧固件没有）
     @Published private(set) var hasSpeaker = false
 
+    // 固件的语音协议版本：收到固件的 hello v2 以后是 2（支持 speech_cancel 和播放事件），旧固件一直是 1
+    var speechProtocol = 1
+
     var onTX: ((Data) -> Void)?
     var onAudio: ((Data) -> Void)?
     var onVideo: ((Data) -> Void)?
     var onReadyChange: ((Bool) -> Void)?
+    // 意外断开时 iOS 给的原因（中文），只用来写日志
+    var onDisconnect: ((String) -> Void)?
+    // 一段语音的最后一包已经交给系统发送
+    var onClipSent: ((UInt16) -> Void)?
+    // 一句的最后一包发出之前问一次；返回 false 表示这一句已经被停发（过期了）
+    var clipMayFinish: ((UInt16) -> Bool)?
 
     private static let chosenIDKey = "esp32DeviceID"
     private static let chosenNameKey = "esp32DeviceName"
@@ -43,7 +52,11 @@ final class BLEManager: NSObject, ObservableObject {
     private var peripheral: CBPeripheral?
     private var rx: CBCharacteristic?
     private var speaker: CBCharacteristic?
-    private var speakerQueue: [Data] = []
+    private var outbox = SpeakerOutbox()
+    // RX 写入（带确认）发出和确认的个数：停发半句语音后，等 speech_cancel 被确认再发下一句
+    private var rxIssued = 0
+    private var rxAcked = 0
+    private var audioHoldUntil: Int?
     private var seen: [UUID: CBPeripheral] = [:]
     private var browsing = false
     // 从什么时候开始没连上：超过一段时间还找不到原来的编号，就按名字认板子
@@ -77,24 +90,23 @@ final class BLEManager: NSObject, ObservableObject {
         while offset < line.count {
             let end = min(offset + maxChunk, line.count)
             peripheral.writeValue(line.subdata(in: offset..<end), for: rx, type: .withResponse)
+            rxIssued += 1
             offset = end
         }
     }
 
-    // 语音用 write without response 发送：iOS 缓冲满了就等 peripheralIsReady 再接着发
-    func sendSpeaker(_ stream: Data) {
-        guard let peripheral, speaker != nil, isReady else { return }
-        speakerQueue += SpeakerStream.chunks(stream, size: peripheral.maximumWriteValueLength(for: .withoutResponse))
-        pumpSpeaker()
-    }
-
+    // 语音用 write without response 发送：iOS 缓冲满了就等 peripheralIsReady 再接着发。
+    // 最后一包之前先问 clipMayFinish：过期的句子在这里被截断，ESP32 收不全就不会播
     private func pumpSpeaker() {
         guard let peripheral, let speaker else {
-            speakerQueue.removeAll()
+            outbox.removeAll()
             return
         }
-        while !speakerQueue.isEmpty, peripheral.canSendWriteWithoutResponse {
-            peripheral.writeValue(speakerQueue.removeFirst(), for: speaker, type: .withoutResponse)
+        while audioHoldUntil == nil, peripheral.canSendWriteWithoutResponse, let upcoming = outbox.upcoming {
+            if upcoming.last, clipMayFinish?(upcoming.id) == false, outbox.upcoming?.id != upcoming.id { continue }
+            guard let next = outbox.next() else { break }
+            peripheral.writeValue(next.chunk, for: speaker, type: .withoutResponse)
+            if next.last { onClipSent?(next.id) }
         }
     }
 
@@ -224,7 +236,11 @@ final class BLEManager: NSObject, ObservableObject {
             rx = nil
             speaker = nil
             hasSpeaker = false
-            speakerQueue.removeAll()
+            outbox.removeAll()
+            rxIssued = 0
+            rxAcked = 0
+            audioHoldUntil = nil
+            speechProtocol = 1
         }
         onReadyChange?(ready)
     }
@@ -315,11 +331,26 @@ extension BLEManager: CBCentralManagerDelegate {
         // 是我们自己断开的（换了设备 / 忘记设备），不用重连
         guard !paused, peripheral.identifier == chosenID, self.peripheral?.identifier == peripheral.identifier else { return }
         setReady(false)
+        // 没有错误是我们自己取消的（例如重试时取消还没连上的连接），不记
+        if let error { onDisconnect?(Self.disconnectReason(error)) }
         lostSince = lostSince ?? Date()
         status = "连接断开，等待 \(chosenName ?? NavAidBLE.deviceName) 回来…"
         // 不设超时的连接请求：设备回到范围内时 iOS 会自动连上（App 在后台也可以）
         central.connect(peripheral, options: nil)
         scan()
+    }
+
+    // 超时：板子突然没了信号，多半是重启、掉电或卡死。对方断开：板子自己关了连接，多半是固件 main() 出错退出
+    static func disconnectReason(_ error: Error) -> String {
+        let code = (error as NSError).code
+        switch (error as? CBError)?.code {
+        case .connectionTimeout?:
+            return "ESP32 突然没信号，多半是板子重启、掉电或卡住（CBError \(code)）"
+        case .peripheralDisconnected?:
+            return "ESP32 主动断开，多半是固件程序出错退出（CBError \(code)）"
+        default:
+            return "\(error.localizedDescription)（错误码 \(code)）"
+        }
     }
 }
 
@@ -362,6 +393,15 @@ extension BLEManager: CBPeripheralDelegate {
         pumpSpeaker()
     }
 
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard characteristic.uuid == rxID else { return }
+        rxAcked += 1
+        if let target = audioHoldUntil, rxAcked >= target {
+            audioHoldUntil = nil
+            pumpSpeaker()
+        }
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard error == nil, let value = characteristic.value else { return }
         switch characteristic.uuid {
@@ -374,5 +414,25 @@ extension BLEManager: CBPeripheralDelegate {
         default:
             break
         }
+    }
+}
+
+extension BLEManager: SpeakerLink {
+    var speechReady: Bool { isReady && speaker != nil }
+    var canAbortClips: Bool { speechProtocol >= 2 }
+
+    func sendClip(id: UInt16, stream: Data) {
+        guard let peripheral, speaker != nil, isReady else { return }
+        outbox.add(id: id, stream: stream, chunkSize: peripheral.maximumWriteValueLength(for: .withoutResponse))
+        pumpSpeaker()
+    }
+
+    func abortClip(id: UInt16) -> ClipAbort {
+        outbox.abort(id: id)
+    }
+
+    func sendSpeechCommand(_ message: [String: Any], holdAudio: Bool) {
+        send(DeviceMessage.encode(message))
+        if holdAudio, rxAcked < rxIssued { audioHoldUntil = rxIssued }
     }
 }

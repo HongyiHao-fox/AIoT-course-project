@@ -31,9 +31,11 @@ from nav_server import (  # noqa: E402
     parse_latlng,
 )
 
-from device import dest_message, heard_message, nav_message  # noqa: E402
+from device import dest_message, heard_message, nav_message, with_trip  # noqa: E402
 
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
+# 行程编号的前缀：服务器每次启动不同，App 不会把重启前后的两个行程当成同一个
+BOOT_ID = secrets.token_hex(2)
 # 设置了这个环境变量后，ESP32 每次请求都要带 X-Device-Token 头
 TOKEN_ENV = "NAV_DEVICE_TOKEN"
 
@@ -75,6 +77,11 @@ class CloudState:
         self.last_result = None
         # ESP32 是否已经收到当前目的地的 dest 消息（目的地要等有 GPS 才能搜索）
         self.dest_announced = False
+        # 当前行程的编号；每设置一个目的地换一个
+        self.trip = None
+        self.trip_count = 0
+        # 到达以后这个行程就结束了：之后的 GPS 只回这条消息，不再请求 Google
+        self.arrived_message = None
 
     def _placeholder(self, status):
         """还没有目的地或 GPS 时返回的 JSON，字段和 Navigator.update() 的结果一样。"""
@@ -108,7 +115,10 @@ class CloudState:
                 language=self.language,
                 timing=timing,
             )
-            print(f"[cloud] 新目的地：{query}")
+            self.trip_count += 1
+            self.trip = f"{BOOT_ID}-{self.trip_count}"
+            self.arrived_message = None
+            print(f"[cloud] 新目的地：{query}（行程 {self.trip}）")
             self.dest_announced = False
             self.last_result = self._placeholder("waiting_for_gps")
             if self.location is not None:
@@ -123,9 +133,20 @@ class CloudState:
             self.location_time = time.time()
             if self.navigator is None:
                 self.last_result = self._placeholder("no_destination")
-            else:
+            elif self.arrived_message is None:
                 self.last_result = self.navigator.update(origin, accuracy)
             return self.last_result
+
+    def end(self):
+        """用户结束导航，返回结束的行程编号。"""
+        with self._lock:
+            trip = self.trip
+            self.navigator = None
+            self.trip = None
+            self.arrived_message = None
+            self.dest_announced = False
+            self.last_result = None
+            return trip
 
     def latest(self):
         return self.last_result or self._placeholder("no_destination")
@@ -255,7 +276,10 @@ def create_app(state, token=None):
             # 没听出目的地（例如录音里没有说话），让 ESP32 提示用户再说一次
             return {"to_device": [heard_message(asr), {"t": "dest", "status": "not_understood"}]}
         state.dest_announced = result["status"] != "waiting_for_gps"
-        return {"to_device": [heard_message(asr), dest_message(result), nav_message(result)]}
+        nav = nav_message(result, state.trip)
+        if nav["status"] == "arrived":
+            state.arrived_message = nav
+        return {"to_device": [heard_message(asr), dest_message(result, state.trip), nav]}
 
     @app.post("/api/device/message", dependencies=auth)
     def device_message(msg: dict[str, Any] = Body(...)):
@@ -270,13 +294,21 @@ def create_app(state, token=None):
             if not isinstance(accuracy, (int, float)) or accuracy <= 0:
                 accuracy = None
             result = call_google(state.update_location, origin, accuracy)
+            if state.arrived_message is not None:
+                return {"to_device": [state.arrived_message]}
             to_device = []
             # 目的地是在没有 GPS 时设置的：第一次有结果时告诉 ESP32 找到的地点
             if state.navigator is not None and not state.dest_announced:
-                to_device.append(dest_message(result))
+                to_device.append(dest_message(result, state.trip))
                 state.dest_announced = True
-            to_device.append(nav_message(result))
+            nav = nav_message(result, state.trip)
+            if nav["status"] == "arrived":
+                state.arrived_message = nav
+            to_device.append(nav)
             return {"to_device": to_device}
+        if kind == "nav_end":
+            # App 上点了「结束导航」
+            return {"to_device": [with_trip({"t": "nav", "status": "ended"}, state.end())]}
         if kind == "dest_text":
             # iPhone 上手动输入目的地（没有 ESP32 录音时测试用）
             return destination_reply({"text": str(msg.get("text", "")), "source": "text_input"})

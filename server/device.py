@@ -16,19 +16,30 @@ def heard_message(asr):
     return {"t": "heard", "text": short(asr.get("text"))}
 
 
-def dest_message(result):
+def with_trip(message, trip):
+    """App 按 trip（每个目的地一个）丢掉旧行程的消息"""
+    if trip:
+        message["trip"] = trip
+    return message
+
+
+def dest_message(result, trip=None):
     """目的地找到了没有"""
     destination = result.get("destination")
     if destination:
-        return {"t": "dest", "status": "ok", "name": short(destination["name"])}
-    return {"t": "dest", "status": result.get("status"), "query": short(result.get("query"))}
+        return with_trip({"t": "dest", "status": "ok", "name": short(destination["name"])}, trip)
+    return with_trip(
+        {"t": "dest", "status": result.get("status"), "query": short(result.get("query"))}, trip
+    )
 
 
-def nav_message(result):
-    """把云端的完整路线变成一条短指令：现在怎么走、多少米后做什么。"""
+def nav_message(result, trip=None):
+    """把云端的完整路线变成一条短指令：现在怎么走、多少米后做什么。
+
+    带 trip、route（偏航重算会换）和 step（第几步），App 按它们去重播报。"""
     status = result.get("status")
     if status != "ok":
-        return {"t": "nav", "status": status}
+        return with_trip({"t": "nav", "status": status}, trip)
 
     origin = (result["origin"]["lat"], result["origin"]["lng"])
     destination = result["destination"]
@@ -41,10 +52,10 @@ def nav_message(result):
     if "latitude" in route_end and "longitude" in route_end:
         targets.append((route_end["latitude"], route_end["longitude"]))
     if min(haversine_m(origin, target) for target in targets) <= ARRIVE_M:
-        return {"t": "nav", "status": "arrived", "name": short(destination["name"])}
+        return with_trip({"t": "nav", "status": "arrived", "name": short(destination["name"])}, trip)
 
     if not steps:
-        return {"t": "nav", "status": "route_not_found"}
+        return with_trip({"t": "nav", "status": "route_not_found"}, trip)
 
     # progress 由 Navigator 算出：现在走到第几步、沿路线到下一个转弯还有多少米
     progress = result.get("progress") or {}
@@ -59,13 +70,15 @@ def nav_message(result):
         else:
             in_m = current.get("distance_m", 0)
 
-    message = {
+    message = with_trip({
         "t": "nav",
         "status": "ok",
+        "route": result.get("route_id", 0),
+        "step": index,
         "now": short(current.get("instruction")),
         "in_m": round(in_m),
         "left_m": round(progress.get("left_m", result["route"].get("distance_m", 0))),
-    }
+    }, trip)
     # Google 的提示，例如 "Take the stairs"（走楼梯），对视障用户很重要
     note = notes_text(current)
     if note:

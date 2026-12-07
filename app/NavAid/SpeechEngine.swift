@@ -1,13 +1,28 @@
 import AVFoundation
 
-final class SpeechEngine {
+final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
     nonisolated static let sampleRate = 8000.0
-    static let language = "zh-CN"
+    // 发给 ESP32 的 PCM 和 iPhone 上的播报都用美式英语的声音
+    nonisolated static let language = "en-US"
+
+    // iPhone 上的一句说完或被停下；参数是 speakOnPhone 的 token
+    var onPhoneDone: ((Int) -> Void)?
 
     private let renderer = AVSpeechSynthesizer()
     private let phoneVoice = AVSpeechSynthesizer()
     private var cache: [String: Data] = [:]
     private var sessionReady = false
+    // 回调处理完之前一直持有 utterance，它的地址就不会被新的 utterance 重用
+    private var phoneTokens: [ObjectIdentifier: (utterance: AVSpeechUtterance, token: Int)] = [:]
+
+    override init() {
+        super.init()
+        phoneVoice.delegate = self
+    }
+
+    static var voice: AVSpeechSynthesisVoice? {
+        AVSpeechSynthesisVoice(language: language)
+    }
 
     // 文字 → 8 kHz、16 位、单声道、小端 PCM（发给 ESP32 扬声器）
     func pcm(for text: String) async -> Data? {
@@ -18,7 +33,7 @@ final class SpeechEngine {
         return pcm
     }
 
-    func speakOnPhone(_ text: String) {
+    func speakOnPhone(_ text: String, token: Int) {
         #if os(iOS)
         if !sessionReady {
             // 静音键打开时也要能听到；播报时把别的声音调小
@@ -26,13 +41,34 @@ final class SpeechEngine {
             sessionReady = true
         }
         #endif
-        phoneVoice.speak(Self.utterance(text))
+        let utterance = Self.utterance(text)
+        phoneTokens[ObjectIdentifier(utterance)] = (utterance, token)
+        phoneVoice.speak(utterance)
     }
 
-    private static func utterance(_ text: String) -> AVSpeechUtterance {
+    func stopPhone() {
+        phoneVoice.stopSpeaking(at: .immediate)
+    }
+
+    static func utterance(_ text: String) -> AVSpeechUtterance {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: language)
+        utterance.voice = voice
         return utterance
+    }
+
+    private func phoneFinished(_ id: ObjectIdentifier) {
+        guard let entry = phoneTokens.removeValue(forKey: id) else { return }
+        onPhoneDone?(entry.token)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in self.phoneFinished(id) }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in self.phoneFinished(id) }
     }
 
     nonisolated private static func render(

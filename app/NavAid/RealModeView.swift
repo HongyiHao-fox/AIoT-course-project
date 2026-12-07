@@ -9,6 +9,8 @@ struct RealModeView: View {
         List {
             Section {
                 InstructionCard(bridge: bridge)
+                RecordButton(bridge: bridge)
+                Button("结束导航", role: .destructive) { bridge.endNavigation() }
             }
 
             CameraSection(bridge: bridge)
@@ -16,11 +18,11 @@ struct RealModeView: View {
             Section {
                 DeviceStatusRow(ble: bridge.ble)
                 LocationRow(location: bridge.location)
-                LabeledContent("云端", value: serverURL.isEmpty ? "还没填服务器地址（右上角设置）" : bridge.cloudStatus)
+                LabeledContent("导航", value: !bridge.usesPhoneNavigation && serverURL.isEmpty ? "还没填服务器地址（右上角设置）" : bridge.cloudStatus)
             } header: {
                 Text("状态")
             } footer: {
-                Text("真实模式只用真的 ESP32 和 iPhone 的真实 GPS；模拟位置和模拟 ESP32 都不会使用。")
+                Text("真实模式只用真的 ESP32 和 iPhone 的真实 GPS，不使用模拟位置。")
             }
 
             Section("导航") {
@@ -54,7 +56,7 @@ private struct InstructionCard: View {
             Text("导航指令")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Text(bridge.instruction == "—" ? "按 ESP32 上的按键，说出目的地" : bridge.instruction)
+            Text(bridge.instruction == "—" ? "按「说目的地」或 ESP32 上的按键，说出目的地" : bridge.instruction)
                 .font(.title2.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
         }

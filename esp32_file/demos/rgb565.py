@@ -2,8 +2,8 @@
 
 import time
 
-from ble_test import CHUNK_DELAY_MS, NavAidBLE
-from esp32_rgb565_stream import BLEVideoStream, HEIGHT, WIDTH, capture_frame
+from navaid.ble import CHUNK_DELAY_MS, NavAidBLE
+from drivers.camera_stream import BLEVideoStream, HEIGHT, WIDTH, capture_frame
 
 
 def run(path=None):

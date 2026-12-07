@@ -1,7 +1,7 @@
 """HC-SR04 双探头串口测距测试。"""
 
 import time
-from ultrasonic_sensor import MIN_INTERVAL_MS, PIN_PAIRS, open_sensors, read_distance_cm
+from drivers.ultrasonic import MIN_INTERVAL_MS, PIN_PAIRS, open_sensors, read_distance_cm
 
 
 def measure(trig, echo):

@@ -1,10 +1,28 @@
-# ESP32-S3 外设与联调示例
+# ESP32-S3 导航固件
+
+| 目录 | 用途 |
+| --- | --- |
+| [firmware/](firmware/) | 板端文件系统。开机入口为 `main.py`，导航与紧急播报的主循环在 [nav_main.py](firmware/nav_main.py)。 |
+| [firmware/drivers/](firmware/drivers/) | 雷达、超声波、摄像头、麦克风和扬声器驱动。 |
+| [firmware/navaid/](firmware/navaid/) | NavAid BLE 服务、路线数据和语音分包解析。 |
+| [firmware/risk/](firmware/risk/) | 特征计算、风险规则、板端推理和 float32 权重。 |
+| [demos/](demos/) | 单个外设和风险融合的板端联调入口。 |
+| [host/](host/) | 电脑上的 PyTorch 参考模型和本地训练权重。在 `esp32_file/` 中运行 `python host/dual_radar.py`，每行输入一帧 JSON。 |
+| [archive/](archive/) | 现行导航未调用的 Wi-Fi 上传、BLE HID、PyCameraESP 服务及资源、早期风险原型与旧字节码。 |
+
+## 部署到 ESP32-S3
+
+1. 在 Thonny 中选择 MicroPython (ESP32) 和 COM3，按 Ctrl+C 停止当前程序。
+2. 打开本地 `firmware/`，把**里面的文件和目录**上传到板端根目录。保持 `drivers/`、`navaid/` 和 `risk/` 的结构。板端应能看到 `/main.py`、`/nav_main.py` 和 `/risk/dual_radar_f32.bin`。
+3. 上传危险提示音 `/emergency_warning.wav`（仓库里没有这个文件，做法见下面的[紧急提示音](#紧急提示音-emergency_warningwav)）。按 Ctrl+D 软重启，串口会显示模型加载状态。
+4. 需要单独联调时，把电脑上的 `demos/` 整个上传到板端 `/demos/`，停止导航后在 REPL 调用对应示例。
+
 
 ## GPIO 与元器件接线表
 
 适用于本项目的 Freenove ESP32-S3 WROOM 摄像头板。按板上引出的 GPIO 编号查找，输入、输出均以 ESP32 为参照。新增或移动器件时，同步更新表中的 GPIO、器件信号名及相应模块的引脚配置。
 
-**GPIO40 已有冲突。** 录音按键按下时会把板载 SD 卡的 DAT0 拉到地。项目需要保留 SD 卡，启用卡槽前需迁移按键接线并同步修改 `main.py` 的 `BUTTON_PIN`。当前开机程序尚未挂载 SD 卡。[开机配置](main.py) · [SD 卡槽配置](pycameresp.py)
+**GPIO40 已有冲突。** 录音按键按下时会把板载 SD 卡的 DAT0 拉到地。项目需要保留 SD 卡，启用卡槽前需迁移按键接线并同步修改 `nav_main.py` 的 `BUTTON_PIN`。当前开机程序尚未挂载 SD 卡。[开机配置](firmware/nav_main.py) · [SD 卡槽配置](archive/pycameresp/pycameresp.py)
 
 | GPIO | 元器件及接口 | 用途与板载复用 |
 | --- | --- | --- |
@@ -43,24 +61,44 @@
 | GPIO47 | 喇叭功放 DIN | ESP32 的 I2S1 DOUT，输出语音采样 |
 | GPIO48 | LD2451 TX | ESP32 UART1 RX 输入，同时连接板载 WS2812 数据端 |
 
-两只标准 HC-SR04 共用 5V 和 GND。每只 ECHO 各经一组分压接 GPIO：ECHO 经 2.2 kΩ 接分压中点，中点再经 3.3 kΩ 接 GND。NavAid BLE 使用片内无线电，无需分配排针。固件接线见[摄像头](esp32_rgb565_stream.py)、[麦克风](microphone.py)和[超声波](ultrasonic_sensor.py)。板载复用可核对 [Freenove 板图](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/Preface.html)和[双 USB 接口说明](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/35_USB.html)。
+两只标准 HC-SR04 共用 5V 和 GND。每只 ECHO 各经一组分压接 GPIO：ECHO 经 2.2 kΩ 接分压中点，中点再经 3.3 kΩ 接 GND。NavAid BLE 使用片内无线电，无需分配排针。固件接线见[摄像头](firmware/drivers/camera_stream.py)、[麦克风](firmware/drivers/microphone.py)和[超声波](firmware/drivers/ultrasonic.py)。板载复用可核对 [Freenove 板图](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/Preface.html)和[双 USB 接口说明](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/35_USB.html)。
 
 ## 板端示例
 
-使用 Thonny 连接 ESP32-S3 的 MicroPython REPL。把下表右侧的模块上传到板子的根目录，并保留板端 `/demos/` 目录结构，包含 `__init__.py` 和要运行的示例文件。使用 Thonny Shell 或其他串口 REPL 执行下面的命令。各模块在调用函数时才启动外设。
+雷达、超声波、BLE、麦克风和摄像头的示例都从 `demos` 包导入。要同时验证两个传感器的危险等级，在 REPL 执行以下命令。按 Ctrl+C 结束。
 
-| 示例 | 需要上传到板子根目录的模块 |
-| --- | --- |
-| `demos/ble.py` | `ble_test.py`、`navigation.py`、`speaker_stream.py` |
-| `demos/lidar.py` | `lidar.py` |
-| `demos/microphone.py` | `microphone.py` |
-| `demos/record_upload.py` | `esp32_record_upload.py`、`microphone.py`、`board_network.py`、`navigation.py` |
-| `demos/rgb565.py` | `esp32_rgb565_stream.py`、`ble_test.py`、`navigation.py`、`speaker_stream.py` |
-| `demos/ultrasonic.py` | `ultrasonic_sensor.py` |
+```python
+from demos import sensor_risk_test
+sensor_risk_test.run()
+```
 
 ## 开机通过蓝牙发送画面
 
-用 Thonny 将本目录的 `main.py`、`ble_test.py`、`speaker_stream.py`、`esp32_speaker_test.py`、`esp32_rgb565_stream.py`、`navigation.py`、`microphone.py`、`lidar.py` 和 `ultrasonic_sensor.py` 上传到 ESP32 根目录，重启板子。入口沿用 LD2451 的 RX GPIO48、TX GPIO2 和录音按键 GPIO40。视频传输只需 BLE 连接。
+入口沿用 LD2451 的 RX GPIO48、TX GPIO2 和录音按键 GPIO40。视频传输只需 BLE 连接。
+
+板端将雷达风险与两路超声波距离合并。等级达到紧急时，停止正在播的语音，丢掉排队的视觉提醒，优先播放本地 `/emergency_warning.wav`。同一次持续危险播报一次。危险解除且提示播完后，仍在队列里的路线语音从句首重播，过期的视觉提醒不补播。新版 App 连接时，板端会通过 TX 报告 `{"t":"emergency","on":true/false}`，iPhone 上的播报也同步暂停。
+
+### 紧急提示音 emergency_warning.wav
+
+仓库里**没有**这个文件，需要自己生成后上传。
+
+| 项目 | 要求 |
+| --- | --- |
+| 文件名和位置 | 板端根目录 `/emergency_warning.wav`（Thonny 上传到根目录，和 `/main.py` 同级） |
+| 内容 | 英文，例如 "Danger ahead. Stop." |
+| 格式 | 16 位 PCM WAV，建议 16 kHz 单声道。固件接受 8–96 kHz、1 或 2 声道（见 `drivers/speaker.py` 的 `read_wav_format`） |
+| 长度 | 1–2 秒。播放期间路线语音暂停，太长会拖慢恢复 |
+
+在 Mac 上生成（`Samantha` 是美式英语声音，没有的话用 `say -v '?' | grep en_US` 换一个）：
+
+```bash
+say -v Samantha -o danger.aiff "Danger ahead. Stop."
+afconvert -f WAVE -d LEI16@16000 -c 1 danger.aiff emergency_warning.wav
+```
+
+生成的文件约 1.7 秒、55 KB。用固件的 `read_wav_format` 和 Whisper 都检查过。
+
+文件缺失时串口打印「危险提示播放失败 /emergency_warning.wav」，打断、暂停和恢复照常，只是危险期间没有声音。所以**真机上听紧急告警（场景 3：告警打断播报，解除后恢复）必须有这个文件**。电脑上的 `esp32_file/tests` 会自己生成一段假的提示音，不需要它。
 
 串口会在第一帧及之后每十帧打印已提交给 BLE 的完整帧数。按下录音键后暂停视频，录音发送结束后从新帧恢复。断线时丢弃未完成帧，重连后重新采集。
 
@@ -73,20 +111,40 @@ ESP32 广播名为 `NavAid`。手机按服务 UUID `ECA0D6CE-14EC-4EE6-8A95-332A
 | `VIDEO` | `67B1D4F3-E28C-48B6-9C13-4D96B137F470` | ESP32 → App，Notify | 每次通知是一段 RGB565 图像，开头有 6 字节包头。ESP32 在连接后自动发送。 |
 | `TX` | `81E9E9B4-88EE-46F0-BB3F-BB276BBB7939` | ESP32 → App，Notify | UTF-8 JSON，每条以 LF（`0A`）结束。先跨通知拼出完整一行再解析。 |
 | `AUDIO` | `72AF6DDF-3A78-489A-8D63-D5432587E214` | ESP32 → App，Notify | 原始 PCM，16 kHz、16 位小端、有符号、单声道。按通知顺序拼接。 |
-| `RX` | `B1563454-43C7-4E07-AC64-5E5B8706901C` | App → ESP32，Write 或 Write Without Response | 导航结果等单行 UTF-8 JSON，末尾追加 LF。可分包写入，默认每条最多 32 KiB。 |
-| `SPEAKER` | `1314016D-65DB-4D72-929F-119DEE8B1BEA` | App → ESP32，Write 或 Write Without Response | 每句话以 `NVSP`、UInt16 编号、UInt16 采样率、UInt32 PCM 字节数开头，再接有符号 16 位单声道 PCM。整数和采样均为小端。 |
+| `RX` | `B1563454-43C7-4E07-AC64-5E5B8706901C` | App → ESP32，Write 或 Write Without Response | 导航结果、`hello`、`speech_cancel` 等单行 UTF-8 JSON，末尾追加 LF。可分包写入，默认每条最多 32 KiB。 |
+| `SPEAKER` | `1314016D-65DB-4D72-929F-119DEE8B1BEA` | App → ESP32，Write 或 Write Without Response | 每句话以 `NVSP`、UInt16 编号、UInt16 采样率、UInt32 PCM 字节数开头，再接有符号 16 位单声道 PCM。整数和采样均为小端。编号高 2 位是类别（0 路线，1 视觉提醒），只在 App 发过 hello v2 后生效。 |
 
 ### 路线语音播放与延迟测试
 
-在 NavAid 测试模式的「路线语音」输入一句话并点「朗读」。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后从句首重播。断线时清除旧连接的语音。
+在 NavAid 测试模式的「路线语音」点「朗读」（默认句子 "In 20 meters, turn left."，App 用 en-US 声音合成）。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后路线语音从句首重播。断线时清除旧连接的语音。
 
-测约 6 秒的一句话时，从点「朗读」计时到实际听到第一个字，记录秒数。8000 Hz 单声道 16 位的 6 秒语音包含 96,000 字节。若 App 提示固件没有扬声器特征，可以关闭再打开 iPhone 蓝牙并重连。解析器的电脑测试可在 `esp32_file/` 中运行 `python -c "import speaker_stream; speaker_stream.verify_parser()"`。
+测约 6 秒的一句话时，从点「朗读」计时到实际听到第一个字，记录秒数。8000 Hz 单声道 16 位的 6 秒语音包含 96,000 字节。若 App 提示固件没有扬声器特征，可以关闭再打开 iPhone 蓝牙并重连。解析器的电脑测试可在 `esp32_file/firmware/` 中运行 `python -c "from navaid import speaker_stream; speaker_stream.verify_parser()"`。
+
+### 语音优先级（协议 v2）
+
+优先级从高到低：板端紧急告警 → 路线指令 → 视觉提醒（"Pedestrian ahead." / "Bicycle ahead." / "Car ahead."）。App 连上后在 RX 发 `{"t":"hello","v":2}`，板端从 TX 回同样的消息，之后：
+
+- 路线片段排到所有还没开始播的视觉片段前面。视觉片段收齐后等了 2.5 秒（`VISUAL_MAX_WAIT_MS`）还没开始播，就丢掉。
+- `{"t":"speech_cancel","ids":[…]}`：这些片段不播；正在播的马上停（路线变了、换目的地、结束导航）。
+- `{"t":"speech_cancel","id":X,"sent":N}`：App 停发了正在传输的片段 X，它（含片头）只发了 N 字节，后面的字节属于下一句。解析器在第 N 字节结束 X，下一句照常解析。App 在这条 RX 被确认之前不会再写 SPEAKER，所以截断位置总是先到。
+- 紧急告警或按键录音时：停止输出，丢掉视觉片段，路线片段留着，之后从句首重播。
+- 板端用 TX 报告 `{"t":"speech","id":…,"state":"play"|"done"|"drop"}` 和 `{"t":"emergency","on":…}`。
+
+兼容性：旧 App 不发 hello，板端把所有片段当路线语音，按到达顺序播放，不发 `speech` / `emergency` 消息，和改动前一样。新 App 连旧固件收不到 hello 回复，就不会中途停发、不会发 `speech_cancel`。
+
+电脑上的测试（需要 pytest）：
+
+```bash
+python -m pytest -q esp32_file/tests
+```
+
+测试用固件原代码（`speaker_stream.py`、`drivers/speaker.py`、`navaid/ble.py`、`nav_main._report_to_phone`），只替换 BLE 中断、I2S 和时钟。`tests/traces/` 是 App 测试（`app/Tests/run_tests.sh`）录下的 BLE 写入，回放后检查喇叭实际播出的句子和顺序。
 
 录音由板上按键触发。以第 1 次录音为例，`TX` 先发送 `{"t":"audio_start","id":1,"rate":16000,"bits":16,"ch":1,"bytes":160000}`，随后 `AUDIO` 发送 5 秒 PCM，最后 `TX` 发送 `{"t":"audio_end","id":1}`。LD2451 目标报告目前输出到板端串口。
 
 ### TX 超声波距离
 
-手机连接后订阅 `TX`。板端每约 500 ms 交替触发一只 HC-SR04，每只探头约每秒上报一次。录音和音频发送期间暂停测距，结束后恢复。按 LF 拼出完整 JSON 后，读取 `t` 为 `ultrasonic` 的消息：
+手机连接后订阅 `TX`。板端交替触发两只 HC-SR04，两次触发至少相隔 65 ms。每约 500 ms 向手机轮流上报一只探头的读数，每只探头约每秒上报一次。录音和音频发送期间暂停 BLE 测距上报，本地危险判定继续运行。按 LF 拼出完整 JSON 后，读取 `t` 为 `ultrasonic` 的消息：
 
 ```json
 {"t":"ultrasonic","id":1,"cm":23.5}
@@ -142,7 +200,7 @@ from demos import ble
 nav = ble.run()
 ```
 
-在 iPhone App 或 BLE 调试客户端连接 `NavAid`，向 RX 特征 `B1563454-43C7-4E07-AC64-5E5B8706901C` 写入完整导航 JSON。数据结构与 `esp32_record_upload.py` 接收的结果一致，包括 `status`、`destination` 和 `route`。如果 App 使用现有后端，可读取 `GET /api/route` 的完整结果。用于联调的示例消息如下。
+在 iPhone App 或 BLE 调试客户端连接 `NavAid`，向 RX 特征 `B1563454-43C7-4E07-AC64-5E5B8706901C` 写入完整导航 JSON。数据结构与[归档的 Wi-Fi 上传程序](archive/wifi_upload/esp32_record_upload.py)接收的结果一致，包括 `status`、`destination` 和 `route`。如果 App 使用现有后端，可读取 `GET /api/route` 的完整结果。用于联调的示例消息如下。
 
 ```json
 {"status":"ok","destination":{"name":"图书馆"},"route":{"distance_m":120,"duration":"90s","steps":[{"instruction":"沿人行道直行","distance_m":120}]}}
@@ -159,12 +217,14 @@ ble.send_test_pcm(nav)
 
 完成后调用 `nav.close()`。
 
-## 录音上传与导航
+## 归档的 Wi-Fi 录音上传
+
+需要复现此方案时，在板端已有 `drivers/`、`navaid/` 的基础上，将 [archive/wifi_upload/](archive/wifi_upload/) 整个上传为板端 `/wifi_upload/`。
 
 启动项目的语音导航后端，将 IP、端口、Wi-Fi 和 token 替换成实际配置。板子已连上 Wi-Fi 时可省略 `ssid` 和 `password`。token 对应后端的 `NAV_DEVICE_TOKEN`。
 
 ```python
-from demos import record_upload
+from wifi_upload import record_upload
 result = record_upload.run(
     "http://192.168.1.10:8000",
     ssid="你的 Wi-Fi",
