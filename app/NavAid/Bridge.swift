@@ -4,7 +4,7 @@ import Foundation
 import UIKit
 
 final class Bridge: ObservableObject {
-    /// App 启动时就创建，这样被系统在后台叫醒时蓝牙也能马上恢复
+
     static let shared = Bridge()
 
     struct LogEntry: Identifiable {
@@ -16,11 +16,11 @@ final class Bridge: ObservableObject {
     static let tokenKey = "deviceToken"
 
     static let locationSourceKey = "locationSource"
-    /// 视频颜色不对（红蓝颠倒、花屏）时打开：RGB565 按低字节在前解析
+
     static let swapColorBytesKey = "swapColorBytes"
-    /// 路线语音也在 iPhone 上播放（默认开）
+
     static let speakOnPhoneKey = "speakOnPhone"
-    /// 导航方式："phone" = iPhone 直接调用 Google（默认），"cloud" = 云端服务器
+
     static let navigationModeKey = "navigationMode"
     static let googleKeyKey = "googleMapsKey"
 
@@ -45,7 +45,6 @@ final class Bridge: ObservableObject {
     @Published private(set) var cloudStatus = "还没有连接"
     @Published private(set) var log: [LogEntry] = []
 
-    // 摄像头：ESP32 视频的最新一帧和在 iPhone 上识别出的障碍物
     @Published private(set) var cameraImage: UIImage?
     @Published private(set) var obstacles: [Obstacle] = []
     @Published private(set) var cameraStatus = "还没有收到 ESP32 的视频"
@@ -54,8 +53,11 @@ final class Bridge: ObservableObject {
         case real, test
     }
 
-    /// 当前模式；nil = 还在首页，没有选
     @Published private(set) var mode: Mode?
+
+    // 「说目的地」按钮：nil 表示可以按，否则是按钮上显示的进度
+    @Published private(set) var recordingStatus: String?
+    private var recordingToken = 0
 
     private var framer = LineFramer()
     private var audio = AudioCollector()
@@ -65,7 +67,7 @@ final class Bridge: ObservableObject {
     private var frameTimes: [Date] = []
     private var lastDetectMilliseconds: Double?
     private let speech = SpeechEngine()
-    // 路线播报 + 视觉提醒，发给 ESP32 扬声器，也可以在 iPhone 上播放
+
     private let voice = SpeechCenter()
     private let localNav = LocalNavigator {
         GoogleMapsClient(
@@ -81,7 +83,7 @@ final class Bridge: ObservableObject {
     private var lastNavStatus = ""
     private var loggedIgnoredGPS = false
     private var lastRejectedFix: FixCheck?
-    /// GPS 最多每 2 秒上传一次
+
     private let gpsInterval: TimeInterval = 2
 
     var usesPhoneNavigation: Bool {
@@ -110,13 +112,14 @@ final class Bridge: ObservableObject {
         ble.onReadyChange = { [weak self] ready in
             guard let self else { return }
             self.addLog(ready ? "ESP32 已连接" : "ESP32 已断开")
-            // 断线时丢掉没收完的半帧
+            self.setRecording(nil)
+
             self.video.reset()
             self.frameTimes.removeAll()
             if ready {
                 self.framer.reset()
                 if !self.ble.hasSpeaker { self.addLog("ESP32 固件没有扬声器特征，语音只在 iPhone 上播放") }
-                // 新固件会回 hello，之后才能中途停发、取消语音
+
                 self.sendToDevice(["t": "hello", "v": 2])
             }
             self.voice.linkChanged(ready: ready)
@@ -142,7 +145,6 @@ final class Bridge: ObservableObject {
         }
     }
 
-    /// 切换位置来源：iPhone 的 GPS 或 ESP32 的 GPS
     func setLocationSource(phone: Bool) {
         UserDefaults.standard.set(phone ? "phone" : "esp32", forKey: Self.locationSourceKey)
         loggedIgnoredGPS = false
@@ -155,7 +157,6 @@ final class Bridge: ObservableObject {
         }
     }
 
-    /// iPhone 定位到新位置：和 ESP32 的 GPS 消息走同一条路发给云端
     private func receivePhoneLocation(_ fix: CLLocation) {
         let message: [String: Any] = [
             "t": "gps",
@@ -171,14 +172,12 @@ final class Bridge: ObservableObject {
 
     // MARK: - 来自 ESP32 的数据
 
-    /// TX 特征收到的数据块，拼成整行再处理
     private func receiveTX(_ chunk: Data) {
         for line in framer.append(chunk) {
             handleLine(line)
         }
     }
 
-    /// AUDIO 特征收到的录音数据
     private func receiveAudio(_ chunk: Data) {
         audio.append(chunk)
     }
@@ -191,7 +190,6 @@ final class Bridge: ObservableObject {
         switch kind {
         case "gps":
             if usesPhoneGPS {
-                // 正在用 iPhone 的 GPS，ESP32 发来的位置不用
                 if !loggedIgnoredGPS {
                     loggedIgnoredGPS = true
                     addLog("正在使用 iPhone GPS，忽略 ESP32 发来的位置")
@@ -202,10 +200,14 @@ final class Bridge: ObservableObject {
         case "audio_start":
             audio.start(message)
             addLog("正在接收录音…")
+            setRecording("正在接收录音…", timeout: Self.recordingTimeout, timeoutLog: "录音没有收完")
         case "audio_end":
+            setRecording(nil)
             finishAudio()
+        case "record":
+            handleRecordReply(message)
         case "hello":
-            // 新固件：支持中途停发、取消语音，会报告播放进度和紧急告警
+
             let version = (message["v"] as? NSNumber)?.intValue ?? 1
             ble.speechProtocol = version
             addLog("ESP32 固件语音协议 v\(version)")
@@ -379,6 +381,46 @@ final class Bridge: ObservableObject {
             sendToDevice(["t": "nav", "status": "ended"])
         } else {
             relay { try await $0.sendMessage(DeviceMessage.encode(["t": "nav_end"])) }
+        }
+    }
+
+    /// 「说目的地」：请 ESP32 录音，和按 ESP32 上的录音键一样，录完发回来识别
+    func requestRecording() {
+        guard ble.isReady, recordingStatus == nil else { return }
+        sendToDevice(["t": "record"])
+        addLog("已请 ESP32 开始录音")
+        setRecording("等待 ESP32…", timeout: 3,
+                     timeoutLog: "ESP32 没有回应：可能正在录音，或者固件还不支持 App 录音（要更新 navaid/ble.py 和 nav_main.py）")
+    }
+
+    // 录音 5 秒，再用约 10 秒传完
+    private static let recordingTimeout: TimeInterval = 40
+
+    private func handleRecordReply(_ message: [String: Any]) {
+        switch message["state"] as? String {
+        case "start":
+            let seconds = (message["seconds"] as? NSNumber)?.intValue ?? 5
+            addLog("ESP32 开始录音 \(seconds) 秒，请说出目的地")
+            setRecording("正在录音…", timeout: Self.recordingTimeout, timeoutLog: "没有收到 ESP32 的录音")
+        case "busy":
+            addLog("ESP32 正在紧急告警，现在不能录音，请稍后再试")
+            setRecording(nil)
+        default:
+            break
+        }
+    }
+
+    // 超时还停在这一步：恢复按钮，写一条日志
+    private func setRecording(_ status: String?, timeout: TimeInterval = 0, timeoutLog: String = "") {
+        recordingToken += 1
+        recordingStatus = status
+        guard status != nil, timeout > 0 else { return }
+        let token = recordingToken
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard let self, self.recordingToken == token else { return }
+            self.recordingStatus = nil
+            self.addLog(timeoutLog)
         }
     }
 

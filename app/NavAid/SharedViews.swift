@@ -182,6 +182,27 @@ struct ObstacleBoxes: View {
     }
 }
 
+/// 「说目的地」：请 ESP32 录音，和按 ESP32 上的录音键一样
+struct RecordButton: View {
+    @ObservedObject var bridge: Bridge
+    @ObservedObject var ble: BLEManager
+
+    init(bridge: Bridge) {
+        self.bridge = bridge
+        ble = bridge.ble
+    }
+
+    var body: some View {
+        Button {
+            bridge.requestRecording()
+        } label: {
+            Label(bridge.recordingStatus ?? "说目的地", systemImage: "mic.fill")
+        }
+        .disabled(!ble.isReady || bridge.recordingStatus != nil)
+        .accessibilityHint("让 ESP32 录 5 秒，说出要去的地方")
+    }
+}
+
 struct LogList: View {
     @ObservedObject var bridge: Bridge
 

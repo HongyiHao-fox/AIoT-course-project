@@ -65,6 +65,7 @@ struct TestModeView: View {
             }
 
             Section {
+                RecordButton(bridge: bridge)
                 TextField("输入目的地", text: $testDestination)
                     .accessibilityLabel("测试目的地")
                 Button("发送") {
@@ -73,9 +74,9 @@ struct TestModeView: View {
                 }
                 Button("结束导航", role: .destructive) { bridge.endNavigation() }
             } header: {
-                Text("手动输入目的地")
+                Text("目的地")
             } footer: {
-                Text("正常使用时目的地来自 ESP32 的麦克风，这里只在测试时用。")
+                Text("「说目的地」让 ESP32 录 5 秒，和按 ESP32 上的按键一样；本机导航（iPhone + Google）暂时还不能识别录音，要用云端模式。输入框只在测试时用。")
             }
 
             Section("记录") {

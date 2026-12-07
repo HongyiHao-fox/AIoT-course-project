@@ -57,6 +57,7 @@ class NavAidBLE:
         self.rx_line = bytearray()
         self.speech = None
         self.hello_pending = False  # App 发来 hello，主循环负责回复
+        self.record_pending = False  # App 发来 record，主循环当成按了一次录音键
 
         self.ble = bluetooth.BLE()
         self.ble.active(True)
@@ -126,6 +127,7 @@ class NavAidBLE:
             self.session += 1
             self.speech = SpeakerStream()
             self.hello_pending = False
+            self.record_pending = False
             self.mtu = 23
             self.rx_line = bytearray()
             print("iPhone 已连接")
@@ -136,6 +138,7 @@ class NavAidBLE:
             self.ble.gatts_read(self.rx)
             self.speech = None
             self.hello_pending = False
+            self.record_pending = False
             self.ble.gatts_read(self.speaker)
             self._advertise()
 
@@ -182,6 +185,8 @@ class NavAidBLE:
             if speech is not None:
                 speech.version = version if isinstance(version, int) else 1
             self.hello_pending = True
+        elif kind == "record":
+            self.record_pending = True
         elif kind == "speech_cancel":
             if speech is None:
                 return

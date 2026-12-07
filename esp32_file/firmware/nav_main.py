@@ -55,6 +55,34 @@ def _send_recording(nav, request_id, session, should_stop):
             print("录音已发给手机，等待返回路线")
 
 
+def _want_recording(nav, pressed, audio_running, emergency_busy):
+    """按了录音键，或 App 发来 {"t":"record"}：返回 True 表示现在开始录音。App 的请求会收到 start 或 busy。"""
+    requested = nav.record_pending
+    nav.record_pending = False
+    # 正在录音或发送录音时音频线程占着 TX，不回复；App 等不到回复会自己提示
+    if not (pressed or requested) or audio_running:
+        return False
+    if emergency_busy:
+        if requested:
+            _send_record_state(nav, "busy")
+        return False
+    if nav.conn is None:
+        print("请先用手机连接 NavAid")
+        return False
+    return not requested or _send_record_state(nav, "start", seconds=RECORD_SECONDS)
+
+
+def _send_record_state(nav, state, **fields):
+    message = {"t": "record", "state": state}
+    message.update(fields)
+    try:
+        nav.send_json(message, session=nav.session)
+        return True
+    except OSError as error:
+        print("录音回复 BLE 发送失败", error)
+        return False
+
+
 def _report_to_phone(nav, speaker, emergency_on, reported):
     """回复 hello，报告语音播放进度和紧急告警（只发给回过 hello v2 的 App）。返回已报告的告警状态。"""
     speech = nav.speech
@@ -187,24 +215,23 @@ def main():
             if value != raw:
                 raw = value
                 changed_at = now
+            pressed = False
             if raw != stable and time.ticks_diff(now, changed_at) >= BUTTON_DEBOUNCE_MS:
                 stable = raw
-                if not stable and not audio_running and not emergency_busy:
-                    if nav.conn is None:
-                        print("请先用手机连接 NavAid")
-                    else:
-                        video.close()
-                        speaker.interrupt()
-                        request_id += 1
-                        cancel_recording = False
-                        audio_running = True
-                        try:
-                            _thread.start_new_thread(run_audio, (request_id, nav.session))
-                        except BaseException as error:
-                            audio_running = False
-                            if not isinstance(error, Exception):
-                                raise
-                            print("无法启动录音", error)
+                pressed = not stable
+            if _want_recording(nav, pressed, audio_running, emergency_busy):
+                video.close()
+                speaker.interrupt()
+                request_id += 1
+                cancel_recording = False
+                audio_running = True
+                try:
+                    _thread.start_new_thread(run_audio, (request_id, nav.session))
+                except BaseException as error:
+                    audio_running = False
+                    if not isinstance(error, Exception):
+                        raise
+                    print("无法启动录音", error)
 
             distance_due_in = ULTRASONIC_INTERVAL_MS - time.ticks_diff(now, last_distance)
             if distance_due_in <= 0:

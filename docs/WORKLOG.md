@@ -62,6 +62,16 @@ iPhone App（app/NavAid）
   - App 日志在「ESP32 已断开」后面加一行「ESP32 断开原因：…」：「突然没信号」是板子重启、掉电或卡住；「主动断开」是固件 `main()` 出错退出
 - 下一步：板子接电脑，用 Thonny 看断开那一刻的串口输出；记下板子断开后会不会自己连回来、用什么供电
 
+### App 里的「说目的地」按钮（2026-12-07）
+
+- 真实模式和测试模式都有。按下后 App 在 RX 发 `{"t":"record"}`，板子像按了一次录音键一样录 5 秒，然后照常发 `audio_start` / PCM / `audio_end`
+- 板子先回复：`{"t":"record","state":"start","seconds":5}`，紧急告警时回 `busy`；正在录音时不回复。App 3 秒等不到回复就恢复按钮，并写日志
+- 改了：`navaid/ble.py`（`record_pending`）、`nav_main.py`（`_want_recording`，实体按键也走这里）、`Bridge.swift`、`SharedViews.swift`（`RecordButton`）、两个模式页面、`docs/ble_protocol.md`
+- 板子要重新上传 `navaid/ble.py` 和 `nav_main.py`
+- 本机导航还不能识别录音，接下来做模块 2
+- 测试：Swift 134 项、固件 35 项全部通过，模拟器编译通过
+- 断开原因日志改成只在 iOS 报错时记：App 连不上时每隔几秒会重试，取消上一次连接不算断开
+
 ## 待办（按顺序）
 
 1. **限制 Google 密钥**（你自己在 Google Cloud Console 里做）：

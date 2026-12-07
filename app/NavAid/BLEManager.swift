@@ -331,7 +331,8 @@ extension BLEManager: CBCentralManagerDelegate {
         // 是我们自己断开的（换了设备 / 忘记设备），不用重连
         guard !paused, peripheral.identifier == chosenID, self.peripheral?.identifier == peripheral.identifier else { return }
         setReady(false)
-        onDisconnect?(Self.disconnectReason(error))
+        // 没有错误是我们自己取消的（例如重试时取消还没连上的连接），不记
+        if let error { onDisconnect?(Self.disconnectReason(error)) }
         lostSince = lostSince ?? Date()
         status = "连接断开，等待 \(chosenName ?? NavAidBLE.deviceName) 回来…"
         // 不设超时的连接请求：设备回到范围内时 iOS 会自动连上（App 在后台也可以）
@@ -340,8 +341,7 @@ extension BLEManager: CBCentralManagerDelegate {
     }
 
     // 超时：板子突然没了信号，多半是重启、掉电或卡死。对方断开：板子自己关了连接，多半是固件 main() 出错退出
-    static func disconnectReason(_ error: Error?) -> String {
-        guard let error else { return "iPhone 这边断开" }
+    static func disconnectReason(_ error: Error) -> String {
         let code = (error as NSError).code
         switch (error as? CBError)?.code {
         case .connectionTimeout?:

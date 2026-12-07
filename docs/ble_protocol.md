@@ -49,7 +49,7 @@ The app only uses these messages when its 位置来源 (location source) setting
 
 ### Recording a destination (TX + AUDIO)
 
-When the user presses the button and says where to go:
+When the user presses the button on the ESP32, or 说目的地 in the app, and says where to go:
 
 1. TX: `{"t":"audio_start","rate":16000,"bits":16,"ch":1,"bytes":146090}`
 2. AUDIO: the raw recording, in pieces of up to 180 bytes, about 10 ms apart.
@@ -60,6 +60,15 @@ Recording format:
 - 16-bit signed little-endian PCM, mono, **16 kHz** (8 kHz also works and halves the transfer time). No WAV header: the app adds it.
 - `bytes` is the total length of the recording. The app uses it to detect lost data.
 - At about 15 KB/s, a 5-second recording at 16 kHz takes about 10 seconds to send. Maximum length: 2 MB.
+
+When the app asked for the recording with `{"t":"record"}` (see [iPhone → ESP32](#iphone--esp32-rx)), the board answers first:
+
+| Message | Meaning |
+|---|---|
+| `{"t":"record","state":"start","seconds":5}` | Recording started, exactly as if the button was pressed. `audio_start` follows when it is done |
+| `{"t":"record","state":"busy"}` | Not recording: an emergency warning is playing |
+
+If the board is already recording or sending a recording, it ignores the request without a reply (the recording thread owns TX). Old firmware also never replies. The app gives up after 3 seconds and enables the button again.
 
 ### Camera video (VIDEO)
 
@@ -99,6 +108,7 @@ Only sent after the app has said `{"t":"hello","v":2}` (see [Speech priority and
 | `{"t":"nav","status":"ok","trip":"L1","route":1,"step":0,"now":"Head northwest on Broadway","in_m":29,"left_m":242,"maneuver":"TURN_LEFT","next":"Turn left onto W 114th St","next_note":"Take the stairs"}` | The next instruction |
 | `{"t":"nav","status":"ended","trip":"L1"}` | The user ended navigation in the app (结束导航) |
 | `{"t":"hello","v":2}` | Sent once after every connection: the app speaks speech protocol v2 |
+| `{"t":"record"}` | Start a destination recording, like pressing the button (app button 说目的地). Answered with `record` start / busy, see [Recording a destination](#recording-a-destination-tx--audio) |
 | `{"t":"speech_cancel","ids":[3,16388]}` | Don't play these clips (already fully sent); stop them if one is playing |
 | `{"t":"speech_cancel","id":16389,"sent":5642}` | The app stopped sending clip `id` after `sent` bytes (header included). The next SPEAKER byte after that belongs to the next clip |
 | `{"t":"error","msg":"cloud"}` | The iPhone could not reach the cloud. It can repeat every few seconds, so don't beep for every one. |

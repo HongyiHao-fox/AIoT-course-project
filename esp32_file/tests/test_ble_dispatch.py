@@ -15,6 +15,7 @@ def nav():
     nav.rx_line = bytearray()
     nav.speech = SpeakerStream()
     nav.hello_pending = False
+    nav.record_pending = False
     nav.conn = 1
     nav.session = 1
     nav.sent = []
@@ -104,3 +105,47 @@ def test_report_retries_hello_after_a_send_error(nav):
     nav._receive(b'{"t":"hello","v":2}\n')
     nav_main._report_to_phone(nav, RouteSpeaker(), False, False)
     assert nav.hello_pending
+
+
+def test_record_request_starts_like_the_button_and_is_answered(nav):
+    nav._receive(b'{"t":"record"}\n')
+    assert nav.record_pending and nav.navigation == []
+    assert nav_main._want_recording(nav, False, False, False)
+    assert nav.sent == [{"t": "record", "state": "start", "seconds": nav_main.RECORD_SECONDS}]
+    assert not nav.record_pending
+    assert not nav_main._want_recording(nav, False, False, False)
+
+
+def test_record_request_during_emergency_is_answered_busy(nav):
+    nav._receive(b'{"t":"record"}\n')
+    assert not nav_main._want_recording(nav, False, False, True)
+    assert nav.sent == [{"t": "record", "state": "busy"}]
+    assert not nav.record_pending
+
+
+def test_record_request_while_recording_is_dropped_without_a_reply(nav):
+    nav._receive(b'{"t":"record"}\n')
+    assert not nav_main._want_recording(nav, False, True, False)
+    assert nav.sent == [] and not nav.record_pending
+
+
+def test_button_press_still_records_and_sends_no_reply(nav):
+    assert nav_main._want_recording(nav, True, False, False)
+    assert not nav_main._want_recording(nav, True, False, True)
+    assert not nav_main._want_recording(nav, True, True, False)
+    assert nav.sent == []
+
+
+def test_record_without_a_connection_does_not_start(nav, capsys):
+    nav.conn = None
+    assert not nav_main._want_recording(nav, True, False, False)
+    assert "请先用手机连接" in capsys.readouterr().out
+
+
+def test_record_reply_that_cannot_be_sent_does_not_start(nav):
+    def broken(message, session=None):
+        raise OSError("BLE 连接已断开或已更换")
+
+    nav.send_json = broken
+    nav._receive(b'{"t":"record"}\n')
+    assert not nav_main._want_recording(nav, False, False, False)

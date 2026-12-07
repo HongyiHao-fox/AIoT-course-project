@@ -9,6 +9,7 @@ struct RealModeView: View {
         List {
             Section {
                 InstructionCard(bridge: bridge)
+                RecordButton(bridge: bridge)
                 Button("结束导航", role: .destructive) { bridge.endNavigation() }
             }
 
@@ -55,7 +56,7 @@ private struct InstructionCard: View {
             Text("导航指令")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Text(bridge.instruction == "—" ? "按 ESP32 上的按键，说出目的地" : bridge.instruction)
+            Text(bridge.instruction == "—" ? "按「说目的地」或 ESP32 上的按键，说出目的地" : bridge.instruction)
                 .font(.title2.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
         }
