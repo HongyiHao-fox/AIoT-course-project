@@ -30,7 +30,7 @@ DISCONNECT_TIMEOUT_MS = 1000
 
 
 def _print_received(message):
-    # App 的 nav.route 是路线编号。只有旧版完整导航结果含路线字典。
+    # App 消息带 "t"，nav.route 是路线编号。旧版云端结果没有 "t"，route 是路线详情。
     if isinstance(message, dict) and "t" not in message and ("route" in message or "status" in message):
         try:
             print_navigation(message)

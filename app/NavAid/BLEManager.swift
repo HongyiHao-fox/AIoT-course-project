@@ -31,6 +31,8 @@ final class BLEManager: NSObject, ObservableObject {
     var onAudio: ((Data) -> Void)?
     var onVideo: ((Data) -> Void)?
     var onReadyChange: ((Bool) -> Void)?
+    // 意外断开时 iOS 给的原因（中文），只用来写日志
+    var onDisconnect: ((String) -> Void)?
     // 一段语音的最后一包已经交给系统发送
     var onClipSent: ((UInt16) -> Void)?
     // 一句的最后一包发出之前问一次；返回 false 表示这一句已经被停发（过期了）
@@ -329,11 +331,26 @@ extension BLEManager: CBCentralManagerDelegate {
         // 是我们自己断开的（换了设备 / 忘记设备），不用重连
         guard !paused, peripheral.identifier == chosenID, self.peripheral?.identifier == peripheral.identifier else { return }
         setReady(false)
+        onDisconnect?(Self.disconnectReason(error))
         lostSince = lostSince ?? Date()
         status = "连接断开，等待 \(chosenName ?? NavAidBLE.deviceName) 回来…"
         // 不设超时的连接请求：设备回到范围内时 iOS 会自动连上（App 在后台也可以）
         central.connect(peripheral, options: nil)
         scan()
+    }
+
+    // 超时：板子突然没了信号，多半是重启、掉电或卡死。对方断开：板子自己关了连接，多半是固件 main() 出错退出
+    static func disconnectReason(_ error: Error?) -> String {
+        guard let error else { return "iPhone 这边断开" }
+        let code = (error as NSError).code
+        switch (error as? CBError)?.code {
+        case .connectionTimeout?:
+            return "ESP32 突然没信号，多半是板子重启、掉电或卡住（CBError \(code)）"
+        case .peripheralDisconnected?:
+            return "ESP32 主动断开，多半是固件程序出错退出（CBError \(code)）"
+        default:
+            return "\(error.localizedDescription)（错误码 \(code)）"
+        }
     }
 }
 

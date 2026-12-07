@@ -62,6 +62,13 @@ def test_serial_log_shows_app_route_number_and_legacy_route_details(nav, capsys)
     assert "字段无效" not in output
 
 
+def test_app_nav_message_is_not_printed_as_an_old_cloud_result(capsys):
+    _print_received({"t": "nav", "status": "ok", "trip": "L1", "route": 1, "step": 0, "now": "Head south"})
+    assert "字段无效" not in capsys.readouterr().out
+    _print_received({"status": "ok", "route": {"distance_m": 120, "steps": []}})
+    assert "步行总距离 120 米" in capsys.readouterr().out
+
+
 def test_speech_commands_without_a_connection_are_ignored(nav):
     nav.speech = None
     nav._receive(b'{"t":"speech_cancel","ids":[1]}\n{"t":"speech_cancel","id":1,"sent":20}\n')

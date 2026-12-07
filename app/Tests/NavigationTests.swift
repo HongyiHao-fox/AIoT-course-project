@@ -290,4 +290,8 @@ func announcerTests() {
     expectEqual(RouteAnnouncer.reminderMeters(18), 20, "提醒距离按 5 米取整")
     expectEqual(RouteAnnouncer.reminderMeters(2), 5, "提醒距离至少 5 米")
     expectEqual(RouteAnnouncer.overview("Low Library", leftM: 40), "Route to Low Library: 40 meters, about 1 minute.", "1 分钟用单数")
+    expectEqual(RouteAnnouncer.overview("New York University", leftM: 10_400),
+                "Route to New York University: 10.4 kilometers, about 2 hours 10 minutes.", "超过一小时用小时（真机测试里的 NYU）")
+    expectEqual(RouteAnnouncer.durationText(Int(59 * RouteAnnouncer.metersPerMinute)), "about 59 minutes", "59 分钟还说分钟")
+    expectEqual(RouteAnnouncer.durationText(Int(61 * RouteAnnouncer.metersPerMinute)), "about 1 hour", "1 小时用单数，分钟按 5 分钟取整")
 }
