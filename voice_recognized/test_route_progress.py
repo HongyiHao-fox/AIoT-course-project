@@ -109,7 +109,8 @@ def test_navigator_asks_google_once_for_a_whole_walk(google):
     assert google["routes"] == 1
     assert result["progress"]["step"] == 1
     assert result["route_cached"] is True
-    assert google["languages"] == ["zh-CN", "zh-CN"]
+    assert google["languages"] == ["en-US", "en-US"]
+    assert result["route_id"] == 1
 
 
 def test_navigator_reroutes_only_after_two_off_route_fixes(google):
@@ -121,6 +122,7 @@ def test_navigator_reroutes_only_after_two_off_route_fixes(google):
     result = nav.update(lost)
     assert google["routes"] == 2
     assert result["route_cached"] is False
+    assert result["route_id"] == 2
 
 
 def test_poor_gps_accuracy_widens_off_route_limit(google):

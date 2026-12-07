@@ -19,8 +19,8 @@ SEARCH_RADIUS_M = 2000.0
 DEFAULT_OFF_ROUTE_M = 25.0
 # 连续几次偏离才重新规划路线，避免 GPS 跳一下就花钱请求 Google
 OFF_ROUTE_READINGS = 2
-# 导航文字、地点名称的语言：zh-CN 中文，en-US 英文
-DEFAULT_LANGUAGE = "zh-CN"
+# 导航文字、地点名称的语言：en-US 英文（App 用英文播报），zh-CN 中文
+DEFAULT_LANGUAGE = "en-US"
 
 PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
 ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
@@ -253,6 +253,8 @@ class Navigator:
         self._route_origin = None
         self._tracker = None
         self._off_route_count = 0
+        # 每拿到一条新路线（包括偏航重算）加一，App 按它判断路线换没换
+        self.route_id = 0
 
     def update(self, origin, accuracy_m=None):
         """用当前 GPS 位置返回结果 JSON（dict）。accuracy_m 是 GPS 精度（米），可以不给。"""
@@ -290,6 +292,8 @@ class Navigator:
                     self._route_origin = origin
                     self._off_route_count = 0
                     steps = (self._route or {}).get("steps")
+                    if steps:
+                        self.route_id += 1
                     self._tracker = RouteTracker(steps, origin) if steps else None
                     progress = self._tracker.locate(origin, threshold) if self._tracker else None
                     route_cached = False
@@ -312,6 +316,7 @@ class Navigator:
                 },
                 "destination": self._destination,
                 "route": self._route,
+                "route_id": self.route_id,
                 # True 表示这次没有请求 Google 路线（沿用已有路线）
                 "route_cached": route_cached,
                 # 走到了第几步、离下一个转弯多远、离路线多远（见 route_progress.py）

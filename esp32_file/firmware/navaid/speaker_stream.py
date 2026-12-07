@@ -5,6 +5,8 @@ import struct
 MAGIC = b"NVSP"
 HEADER_SIZE = 12
 MAX_PCM_BYTES = 192000
+MAX_CUTS = 8
+MAX_CANCELLED = 16
 
 
 class SpeakerStream:
@@ -13,9 +15,29 @@ class SpeakerStream:
         self.header = bytearray()
         self.remaining = 0
         self.pcm = None
+        self.clip_id = None
+        self.rate = 0
+        self.taken = 0  # 当前片段已解析的字节数（含片头）
+        # 以下三项由 BLE 中断里的 RX 消息（hello、speech_cancel）写入，主循环读取。
+        self.version = 1
+        self.cuts = {}
+        self.cancelled = []
 
     def busy(self):
         return bool(self.incoming or self.header or self.remaining)
+
+    def cut(self, clip_id, sent):
+        """手机停发了正在传输的一句：这一句（含片头）只发出了 sent 字节，后面的字节属于下一句。"""
+        if len(self.cuts) >= MAX_CUTS:
+            self.cuts = {}
+        self.cuts[clip_id] = sent
+
+    def cancel(self, clip_ids):
+        """手机取消已经发完的几句（例如路线变了）。播放器排队、播放前都会查这个列表。"""
+        self.cancelled = (self.cancelled + list(clip_ids))[-MAX_CANCELLED:]
+
+    def cut_pending(self):
+        return bool(self.remaining) and self.clip_id in self.cuts
 
     def drain(self):
         # IRQ 总是追加到当前缓冲。交换后，新写入不会改变正在解析的字节。
@@ -28,17 +50,31 @@ class SpeakerStream:
         clips = []
         data = memoryview(chunk)
         pos = 0
-        while pos < len(data):
+        while True:
+            if self.remaining:
+                limit = self.cuts.get(self.clip_id)
+                if limit is not None and self.taken >= limit:
+                    print("语音 #{} 被手机停发，丢弃已收的 {} 字节".format(self.clip_id, self.taken))
+                    self._end_clip()
+                    continue
+            if pos >= len(data):
+                break
+
             if self.remaining:
                 count = min(self.remaining, len(data) - pos)
+                limit = self.cuts.get(self.clip_id)
+                if limit is not None:
+                    count = min(count, limit - self.taken)
                 if self.pcm is not None:
                     offset = len(self.pcm) - self.remaining
                     self.pcm[offset:offset + count] = data[pos:pos + count]
                 self.remaining -= count
+                self.taken += count
                 pos += count
-                if not self.remaining and self.pcm is not None:
-                    clips.append((self.clip_id, self.rate, self.pcm))
-                    self.pcm = None
+                if not self.remaining:
+                    if self.pcm is not None:
+                        clips.append((self.clip_id, self.rate, self.pcm))
+                    self._end_clip()
                 continue
 
             if len(self.header) < len(MAGIC):
@@ -60,6 +96,7 @@ class SpeakerStream:
             if not (8000 <= self.rate <= 48000 and 0 < size <= MAX_PCM_BYTES and size % 2 == 0):
                 continue
             self.remaining = size
+            self.taken = HEADER_SIZE
             try:
                 self.pcm = bytearray(size)
             except MemoryError:
@@ -67,9 +104,15 @@ class SpeakerStream:
                 print("内存不足，丢弃语音 #{}（{} 字节）".format(self.clip_id, size))
         return clips
 
+    def _end_clip(self):
+        self.cuts.pop(self.clip_id, None)
+        self.pcm = None
+        self.remaining = 0
+        self.taken = 0
+
 
 def verify_parser():
-    """在 CPython 或板端测试分包、无效片头、连续片段和载荷中的魔数。"""
+    """在 CPython 或板端测试分包、无效片头、连续片段、载荷中的魔数和中途停发。"""
     first = bytes(range(200)) * 3
     second = b"NVSP" * 67
     bad_headers = b"".join(struct.pack("<4sHHI", MAGIC, 0, rate, size)
@@ -85,4 +128,17 @@ def verify_parser():
             clips.extend(parser.feed(stream[offset:offset + step]))
         assert clips == [(7, 8000, first), (8, 48000, second)]
         assert not parser.busy()
+
+    # 第 9 句只发出片头和 188 字节 PCM 就被停发，紧接着是第 10 句。
+    cut_clip = struct.pack("<4sHHI", MAGIC, 9, 8000, 4000) + b"NVSP" * 1000
+    sent = 200
+    stream = cut_clip[:sent] + struct.pack("<4sHHI", MAGIC, 10, 8000, len(first)) + first
+    for step in (20, 182, len(stream)):
+        parser = SpeakerStream()
+        parser.cut(9, sent)
+        clips = []
+        for offset in range(0, len(stream), step):
+            clips.extend(parser.feed(stream[offset:offset + step]))
+        assert clips == [(10, 8000, first)]
+        assert not parser.busy() and not parser.cuts
     print("SPEAKER 流解析测试通过")

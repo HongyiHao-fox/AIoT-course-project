@@ -98,14 +98,17 @@ def test_audio_sets_destination_and_returns_instruction(client, google):
     send(client, START)
     heard_msg, dest, nav = send_audio(client)
     assert heard_msg == {"t": "heard", "text": "Take me to the Butler Library"}
+    trip = dest.pop("trip")
     assert dest == {"t": "dest", "status": "ok", "name": "Butler Library"}
     assert nav["status"] == "ok"
+    assert (nav["trip"], nav["route"], nav["step"]) == (trip, 1, 0)
     assert nav["now"] == "Head northwest"
     assert nav["maneuver"] == "TURN_LEFT"
     assert nav["next"] == "Turn left toward W 114th St"
     assert nav["next_note"] == "Take the stairs"
     assert 20 <= nav["in_m"] <= 40
-    assert google == {"places": 1, "routes": 1, "fail": False, "language": "zh-CN"}
+    # 用户听到的是英文：地点和路线都请求英文（en-US）
+    assert google == {"places": 1, "routes": 1, "fail": False, "language": "en-US"}
 
 
 def test_walking_along_route_does_not_call_google_again(client, google):
@@ -133,7 +136,7 @@ def test_far_off_route_twice_gets_new_route(client, google):
 def test_destination_before_gps_is_announced_once(client):
     _, dest, nav = send_audio(client)
     assert dest["status"] == "waiting_for_gps"
-    assert nav == {"t": "nav", "status": "waiting_for_gps"}
+    assert nav == {"t": "nav", "status": "waiting_for_gps", "trip": dest["trip"]}
 
     first = send(client, START)
     assert [m["t"] for m in first] == ["dest", "nav"]
@@ -147,7 +150,7 @@ def test_arrived_near_destination(client):
     send(client, START)
     send_audio(client)
     (nav,) = send(client, {"t": "gps", "lat": BUTLER["lat"], "lng": BUTLER["lng"]})
-    assert nav == {"t": "nav", "status": "arrived", "name": "Butler Library"}
+    assert nav == {"t": "nav", "status": "arrived", "name": "Butler Library", "trip": nav["trip"]}
 
 
 def test_arrived_at_route_end_far_from_place_point(client, monkeypatch):
@@ -164,8 +167,9 @@ def test_arrived_at_route_end_far_from_place_point(client, monkeypatch):
 def test_place_not_found(client):
     send(client, START)
     _, dest, nav = send(client, {"t": "dest_text", "text": "Take me to Nowhere Land"})
-    assert dest == {"t": "dest", "status": "place_not_found", "query": "Nowhere Land"}
-    assert nav == {"t": "nav", "status": "place_not_found"}
+    trip = dest["trip"]
+    assert dest == {"t": "dest", "status": "place_not_found", "query": "Nowhere Land", "trip": trip}
+    assert nav == {"t": "nav", "status": "place_not_found", "trip": trip}
 
 
 def test_no_speech_is_not_understood(client, heard):
@@ -198,6 +202,47 @@ def test_token(google):
     assert c.post("/api/device/message", json=START).status_code == 401
     ok = c.post("/api/device/message", json=START, headers={"X-Device-Token": "secret"})
     assert ok.status_code == 200
+
+
+def test_new_destination_gets_new_trip(client):
+    send(client, START)
+    _, first, _ = send_audio(client)
+    _, second, nav = send(client, {"t": "dest_text", "text": "Butler Library"})
+    assert first["trip"] != second["trip"]
+    assert nav["trip"] == second["trip"]
+
+
+def test_reroute_changes_route_and_walking_changes_step(client):
+    send(client, START)
+    _, dest, first = send_audio(client)
+    assert (first["route"], first["step"]) == (1, 0)
+    # 走过第一段的终点（转弯处）以后进入第二步
+    (nav,) = send(client, {"t": "gps", "lat": 40.80745, "lng": -73.96300, "acc": 5})
+    assert (nav["route"], nav["step"]) == (1, 1)
+    assert nav["now"] == "Turn left toward W 114th St" and nav["note"] == "Take the stairs"
+    away = {"t": "gps", "lat": 40.8090, "lng": -73.9600}
+    send(client, away)
+    (nav,) = send(client, away)
+    assert (nav["trip"], nav["route"], nav["step"]) == (dest["trip"], 2, 0)
+
+
+def test_arrival_ends_the_trip(client, google):
+    send(client, START)
+    send_audio(client)
+    (arrived,) = send(client, {"t": "gps", "lat": BUTLER["lat"], "lng": BUTLER["lng"]})
+    assert arrived["status"] == "arrived"
+    # 到达以后走远：仍然是到达，不再请求 Google，也不再给出步骤
+    (again,) = send(client, {"t": "gps", "lat": 40.8090, "lng": -73.9600})
+    (again2,) = send(client, {"t": "gps", "lat": 40.8090, "lng": -73.9600})
+    assert again == again2 == arrived
+    assert google["routes"] == 1
+
+
+def test_nav_end(client):
+    send(client, START)
+    _, dest, _ = send_audio(client)
+    assert send(client, {"t": "nav_end"}) == [{"t": "nav", "status": "ended", "trip": dest["trip"]}]
+    assert send(client, START) == [{"t": "nav", "status": "no_destination"}]
 
 
 def test_long_text_is_shortened():

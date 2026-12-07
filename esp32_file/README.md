@@ -14,7 +14,7 @@
 
 1. 在 Thonny 中选择 MicroPython (ESP32) 和 COM3，按 Ctrl+C 停止当前程序。
 2. 打开本地 `firmware/`，把**里面的文件和目录**上传到板端根目录。保持 `drivers/`、`navaid/` 和 `risk/` 的结构。板端应能看到 `/main.py`、`/nav_main.py` 和 `/risk/dual_radar_f32.bin`。
-3. 将危险提示音放在板端 `/emergency_warning.wav`，格式为 16 位 PCM WAV。按 Ctrl+D 软重启，串口会显示模型加载状态。
+3. 上传危险提示音 `/emergency_warning.wav`（仓库里没有这个文件，做法见下面的[紧急提示音](#紧急提示音-emergency_warningwav)）。按 Ctrl+D 软重启，串口会显示模型加载状态。
 4. 需要单独联调时，把电脑上的 `demos/` 整个上传到板端 `/demos/`，停止导航后在 REPL 调用对应示例。
 
 
@@ -76,7 +76,29 @@ sensor_risk_test.run()
 
 入口沿用 LD2451 的 RX GPIO48、TX GPIO2 和录音按键 GPIO40。视频传输只需 BLE 连接。
 
-板端将雷达风险与两路超声波距离合并。等级达到紧急时，暂停导航语音，优先播放本地 `/emergency_warning.wav`（16 位 PCM WAV）。同一次持续危险播报一次，危险解除且提示播完后，从被打断的句首恢复。提示文件缺失时串口会打印文件名和错误，仍可测试中断与恢复。
+板端将雷达风险与两路超声波距离合并。等级达到紧急时，停止正在播的语音，丢掉排队的视觉提醒，优先播放本地 `/emergency_warning.wav`。同一次持续危险播报一次。危险解除且提示播完后，仍在队列里的路线语音从句首重播，过期的视觉提醒不补播。新版 App 连接时，板端会通过 TX 报告 `{"t":"emergency","on":true/false}`，iPhone 上的播报也同步暂停。
+
+### 紧急提示音 emergency_warning.wav
+
+仓库里**没有**这个文件，需要自己生成后上传。
+
+| 项目 | 要求 |
+| --- | --- |
+| 文件名和位置 | 板端根目录 `/emergency_warning.wav`（Thonny 上传到根目录，和 `/main.py` 同级） |
+| 内容 | 英文，例如 "Danger ahead. Stop." |
+| 格式 | 16 位 PCM WAV，建议 16 kHz 单声道。固件接受 8–96 kHz、1 或 2 声道（见 `drivers/speaker.py` 的 `read_wav_format`） |
+| 长度 | 1–2 秒。播放期间路线语音暂停，太长会拖慢恢复 |
+
+在 Mac 上生成（`Samantha` 是美式英语声音，没有的话用 `say -v '?' | grep en_US` 换一个）：
+
+```bash
+say -v Samantha -o danger.aiff "Danger ahead. Stop."
+afconvert -f WAVE -d LEI16@16000 -c 1 danger.aiff emergency_warning.wav
+```
+
+生成的文件约 1.7 秒、55 KB。用固件的 `read_wav_format` 和 Whisper 都检查过。
+
+文件缺失时串口打印「危险提示播放失败 /emergency_warning.wav」，打断、暂停和恢复照常，只是危险期间没有声音。所以**真机上听紧急告警（场景 3：告警打断播报，解除后恢复）必须有这个文件**。电脑上的 `esp32_file/tests` 会自己生成一段假的提示音，不需要它。
 
 串口会在第一帧及之后每十帧打印已提交给 BLE 的完整帧数。按下录音键后暂停视频，录音发送结束后从新帧恢复。断线时丢弃未完成帧，重连后重新采集。
 
@@ -89,14 +111,34 @@ ESP32 广播名为 `NavAid`。手机按服务 UUID `ECA0D6CE-14EC-4EE6-8A95-332A
 | `VIDEO` | `67B1D4F3-E28C-48B6-9C13-4D96B137F470` | ESP32 → App，Notify | 每次通知是一段 RGB565 图像，开头有 6 字节包头。ESP32 在连接后自动发送。 |
 | `TX` | `81E9E9B4-88EE-46F0-BB3F-BB276BBB7939` | ESP32 → App，Notify | UTF-8 JSON，每条以 LF（`0A`）结束。先跨通知拼出完整一行再解析。 |
 | `AUDIO` | `72AF6DDF-3A78-489A-8D63-D5432587E214` | ESP32 → App，Notify | 原始 PCM，16 kHz、16 位小端、有符号、单声道。按通知顺序拼接。 |
-| `RX` | `B1563454-43C7-4E07-AC64-5E5B8706901C` | App → ESP32，Write 或 Write Without Response | 导航结果等单行 UTF-8 JSON，末尾追加 LF。可分包写入，默认每条最多 32 KiB。 |
-| `SPEAKER` | `1314016D-65DB-4D72-929F-119DEE8B1BEA` | App → ESP32，Write 或 Write Without Response | 每句话以 `NVSP`、UInt16 编号、UInt16 采样率、UInt32 PCM 字节数开头，再接有符号 16 位单声道 PCM。整数和采样均为小端。 |
+| `RX` | `B1563454-43C7-4E07-AC64-5E5B8706901C` | App → ESP32，Write 或 Write Without Response | 导航结果、`hello`、`speech_cancel` 等单行 UTF-8 JSON，末尾追加 LF。可分包写入，默认每条最多 32 KiB。 |
+| `SPEAKER` | `1314016D-65DB-4D72-929F-119DEE8B1BEA` | App → ESP32，Write 或 Write Without Response | 每句话以 `NVSP`、UInt16 编号、UInt16 采样率、UInt32 PCM 字节数开头，再接有符号 16 位单声道 PCM。整数和采样均为小端。编号高 2 位是类别（0 路线，1 视觉提醒），只在 App 发过 hello v2 后生效。 |
 
 ### 路线语音播放与延迟测试
 
-在 NavAid 测试模式的「路线语音」输入一句话并点「朗读」。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后从句首重播。断线时清除旧连接的语音。
+在 NavAid 测试模式的「路线语音」点「朗读」（默认句子 "In 20 meters, turn left."，App 用 en-US 声音合成）。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后路线语音从句首重播。断线时清除旧连接的语音。
 
 测约 6 秒的一句话时，从点「朗读」计时到实际听到第一个字，记录秒数。8000 Hz 单声道 16 位的 6 秒语音包含 96,000 字节。若 App 提示固件没有扬声器特征，可以关闭再打开 iPhone 蓝牙并重连。解析器的电脑测试可在 `esp32_file/firmware/` 中运行 `python -c "from navaid import speaker_stream; speaker_stream.verify_parser()"`。
+
+### 语音优先级（协议 v2）
+
+优先级从高到低：板端紧急告警 → 路线指令 → 视觉提醒（"Pedestrian ahead." / "Bicycle ahead." / "Car ahead."）。App 连上后在 RX 发 `{"t":"hello","v":2}`，板端从 TX 回同样的消息，之后：
+
+- 路线片段排到所有还没开始播的视觉片段前面。视觉片段收齐后等了 2.5 秒（`VISUAL_MAX_WAIT_MS`）还没开始播，就丢掉。
+- `{"t":"speech_cancel","ids":[…]}`：这些片段不播；正在播的马上停（路线变了、换目的地、结束导航）。
+- `{"t":"speech_cancel","id":X,"sent":N}`：App 停发了正在传输的片段 X，它（含片头）只发了 N 字节，后面的字节属于下一句。解析器在第 N 字节结束 X，下一句照常解析。App 在这条 RX 被确认之前不会再写 SPEAKER，所以截断位置总是先到。
+- 紧急告警或按键录音时：停止输出，丢掉视觉片段，路线片段留着，之后从句首重播。
+- 板端用 TX 报告 `{"t":"speech","id":…,"state":"play"|"done"|"drop"}` 和 `{"t":"emergency","on":…}`。
+
+兼容性：旧 App 不发 hello，板端把所有片段当路线语音，按到达顺序播放，不发 `speech` / `emergency` 消息，和改动前一样。新 App 连旧固件收不到 hello 回复，就不会中途停发、不会发 `speech_cancel`。
+
+电脑上的测试（需要 pytest）：
+
+```bash
+python -m pytest -q esp32_file/tests
+```
+
+测试用固件原代码（`speaker_stream.py`、`drivers/speaker.py`、`navaid/ble.py`、`nav_main._report_to_phone`），只替换 BLE 中断、I2S 和时钟。`tests/traces/` 是 App 测试（`app/Tests/run_tests.sh`）录下的 BLE 写入，回放后检查喇叭实际播出的句子和顺序。
 
 录音由板上按键触发。以第 1 次录音为例，`TX` 先发送 `{"t":"audio_start","id":1,"rate":16000,"bits":16,"ch":1,"bytes":160000}`，随后 `AUDIO` 发送 5 秒 PCM，最后 `TX` 发送 `{"t":"audio_end","id":1}`。LD2451 目标报告目前输出到板端串口。
 

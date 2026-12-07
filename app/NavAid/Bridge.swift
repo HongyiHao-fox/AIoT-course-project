@@ -32,6 +32,7 @@ final class Bridge: ObservableObject {
         "place_not_found": "没找到这个地点",
         "route_not_found": "找不到路线",
         "not_understood": "没听清，请再说一次",
+        "ended": "导航已结束",
     ]
 
     let ble = BLEManager()
@@ -64,17 +65,14 @@ final class Bridge: ObservableObject {
     private var frameTimes: [Date] = []
     private var lastDetectMilliseconds: Double?
     private let speech = SpeechEngine()
+    // 路线播报 + 视觉提醒，发给 ESP32 扬声器，也可以在 iPhone 上播放
+    private let voice = SpeechCenter()
     private let localNav = LocalNavigator {
         GoogleMapsClient(
             apiKey: (UserDefaults.standard.string(forKey: Bridge.googleKeyKey) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
-    private var announcer = RouteAnnouncer()
-    private var speechQueue: [String] = []
-    private var speechBusy = false
-    private var speechClipID: UInt16 = 0
-    private var loggedNoSpeaker = false
     private let detector = ObstacleDetector()
     private var detecting = false
     private var lastObstacleSummary: String?
@@ -82,6 +80,7 @@ final class Bridge: ObservableObject {
     private var lastGPSUpload = Date.distantPast
     private var lastNavStatus = ""
     private var loggedIgnoredGPS = false
+    private var lastRejectedFix: FixCheck?
     /// GPS 最多每 2 秒上传一次
     private let gpsInterval: TimeInterval = 2
 
@@ -105,18 +104,40 @@ final class Bridge: ObservableObject {
         ble.onTX = { [weak self] chunk in self?.receiveTX(chunk) }
         ble.onAudio = { [weak self] chunk in self?.receiveAudio(chunk) }
         ble.onVideo = { [weak self] packet in self?.receiveVideo(packet) }
+        ble.onClipSent = { [weak self] id in self?.voice.device.clipSent(id) }
+        ble.clipMayFinish = { [weak self] id in self?.voice.device.mayFinish(id) ?? true }
         ble.onReadyChange = { [weak self] ready in
             guard let self else { return }
             self.addLog(ready ? "ESP32 已连接" : "ESP32 已断开")
             // 断线时丢掉没收完的半帧
             self.video.reset()
-            self.loggedNoSpeaker = false
             self.frameTimes.removeAll()
-            if ready { self.framer.reset() }
+            if ready {
+                self.framer.reset()
+                if !self.ble.hasSpeaker { self.addLog("ESP32 固件没有扬声器特征，语音只在 iPhone 上播放") }
+                // 新固件会回 hello，之后才能中途停发、取消语音
+                self.sendToDevice(["t": "hello", "v": 2])
+            }
+            self.voice.linkChanged(ready: ready)
         }
+        setUpVoice()
         location.onLocation = { [weak self] fix in self?.receivePhoneLocation(fix) }
         if usesPhoneGPS {
             location.start()
+        }
+    }
+
+    private func setUpVoice() {
+        voice.log = { [weak self] in self?.addLog($0) }
+        voice.phoneEnabled = { UserDefaults.standard.object(forKey: Bridge.speakOnPhoneKey) as? Bool ?? true }
+        voice.phone.start = { [weak self] item, token in self?.speech.speakOnPhone(item.text, token: token) }
+        voice.phone.stop = { [weak self] in self?.speech.stopPhone() }
+        speech.onPhoneDone = { [weak self] token in self?.voice.phone.finished(token: token) }
+        voice.device.link = ble
+        voice.device.sampleRate = Int(SpeechEngine.sampleRate)
+        voice.device.render = { [weak self] text, done in
+            guard let self else { return }
+            Task { done(await self.speech.pcm(for: text)) }
         }
     }
 
@@ -182,6 +203,18 @@ final class Bridge: ObservableObject {
             addLog("正在接收录音…")
         case "audio_end":
             finishAudio()
+        case "hello":
+            // 新固件：支持中途停发、取消语音，会报告播放进度和紧急告警
+            let version = (message["v"] as? NSNumber)?.intValue ?? 1
+            ble.speechProtocol = version
+            addLog("ESP32 固件语音协议 v\(version)")
+        case "speech":
+            logSpeechEvent(message)
+            voice.board(message)
+        case "emergency":
+            let on = message["on"] as? Bool ?? false
+            addLog(on ? "ESP32 紧急告警：普通语音暂停" : "ESP32 紧急告警解除")
+            voice.board(message)
         default:
             // 其他消息（例如超声波）：云端模式原样转发；本机模式先不处理
             if !usesPhoneNavigation {
@@ -191,18 +224,26 @@ final class Bridge: ObservableObject {
     }
 
     private func handleGPS(_ message: [String: Any], line: Data) {
-        if let lat = message["lat"] as? Double, let lng = (message["lng"] ?? message["lon"]) as? Double {
-            lastGPS = String(format: "%.6f, %.6f", lat, lng)
+        guard let lat = (message["lat"] as? NSNumber)?.doubleValue,
+              let lng = ((message["lng"] ?? message["lon"]) as? NSNumber)?.doubleValue else { return }
+        let accuracy = (message["acc"] as? NSNumber)?.doubleValue
+        // iPhone 的定位在 LocationProvider 里已经查过；ESP32 的在这里查（坐标、精度）
+        let check = FixFilter.check(lat: lat, lng: lng, accuracy: accuracy, age: nil)
+        guard check == .ok else {
+            if check != lastRejectedFix {
+                lastRejectedFix = check
+                addLog("GPS \(check.reason)，不用：\(lat), \(lng)")
+            }
+            return
         }
+        lastRejectedFix = nil
+        lastGPS = String(format: "%.6f, %.6f", lat, lng)
         guard !gpsInFlight, Date().timeIntervalSince(lastGPSUpload) >= gpsInterval else { return }
         gpsInFlight = true
         lastGPSUpload = Date()
         let done: () -> Void = { [weak self] in self?.gpsInFlight = false }
-        if usesPhoneNavigation, let lat = message["lat"] as? Double, let lng = (message["lng"] ?? message["lon"]) as? Double {
-            let accuracy = (message["acc"] as? NSNumber)?.doubleValue
+        if usesPhoneNavigation {
             navigateLocally({ try await $0.updateLocation(LatLng(lat: lat, lng: lng), accuracy: accuracy) }, done: done)
-        } else if usesPhoneNavigation {
-            done()
         } else {
             relay({ try await $0.sendMessage(line) }, done: done)
         }
@@ -217,6 +258,8 @@ final class Bridge: ObservableObject {
     }
 
     private func handleFrame(_ frame: VideoFramer.Frame) {
+        // 视觉提醒按画面收齐的时间算新旧
+        let completedAt = ProcessInfo.processInfo.systemUptime
         framesReceived += 1
         frameTimes.append(Date())
         if frameTimes.count > 6 { frameTimes.removeFirst(frameTimes.count - 6) }
@@ -243,6 +286,7 @@ final class Bridge: ObservableObject {
                 lastDetectMilliseconds = result.milliseconds
                 updateVideoStatus()
                 sendToDevice(Self.obstacleMessage(result.obstacles))
+                voice.frame(result.obstacles.map { Sighting(label: $0.label, box: $0.box) }, capturedAt: completedAt)
                 let summary = result.obstacles.prefix(3).map { "\($0.name)（\($0.positionName)）" }
                     .joined(separator: "、")
                 if summary != lastObstacleSummary {
@@ -321,6 +365,20 @@ final class Bridge: ObservableObject {
     /// 回到首页
     func leaveMode() {
         mode = nil
+    }
+
+    /// 结束导航：清掉路线，已经排队或正在发的旧语音都撤下
+    func endNavigation() {
+        addLog("结束导航")
+        voice.endNavigation()
+        instruction = Self.statusText["ended"] ?? "导航已结束"
+        lastNavStatus = "ended"
+        if usesPhoneNavigation {
+            localNav.endNavigation()
+            sendToDevice(["t": "nav", "status": "ended"])
+        } else {
+            relay { try await $0.sendMessage(DeviceMessage.encode(["t": "nav_end"])) }
+        }
     }
 
     /// 不用 ESP32 录音，直接输入目的地（测试用）
@@ -402,40 +460,18 @@ final class Bridge: ObservableObject {
 
     // MARK: - 路线语音
 
+    /// 测试模式的「朗读」
     func speak(_ text: String) {
-        addLog("播报：\(text)")
-        if UserDefaults.standard.object(forKey: Self.speakOnPhoneKey) as? Bool ?? true {
-            speech.speakOnPhone(text)
-        }
-        guard ble.hasSpeaker else {
-            if ble.isReady && !loggedNoSpeaker {
-                loggedNoSpeaker = true
-                addLog("ESP32 固件还没有扬声器特征，语音只在 iPhone 上播放")
-            }
-            return
-        }
-        speechQueue.append(text)
-        // 积压太多时只留最新的几句
-        if speechQueue.count > 3 { speechQueue.removeFirst(speechQueue.count - 3) }
-        if !speechBusy { sendNextSpeech() }
+        voice.sayTest(text)
     }
 
-    private func sendNextSpeech() {
-        guard !speechQueue.isEmpty else {
-            speechBusy = false
-            return
-        }
-        speechBusy = true
-        let text = speechQueue.removeFirst()
-        Task {
-            if let pcm = await speech.pcm(for: text) {
-                speechClipID &+= 1
-                let stream = SpeakerStream.encode(pcm, id: speechClipID, sampleRate: Int(SpeechEngine.sampleRate))
-                ble.sendSpeaker(stream)
-            } else {
-                addLog("语音合成失败：\(text)")
-            }
-            sendNextSpeech()
+    private func logSpeechEvent(_ message: [String: Any]) {
+        guard let id = (message["id"] as? NSNumber)?.uint16Value, let state = message["state"] as? String else { return }
+        let text = voice.device.text(for: id) ?? "#\(id)"
+        switch state {
+        case "play": addLog("ESP32 开始播放：\(text)")
+        case "drop": addLog("ESP32 丢弃：\(text)")
+        default: break
         }
     }
 
@@ -467,6 +503,9 @@ final class Bridge: ObservableObject {
                 if let nextNote = reply["next_note"] as? String { instruction += "\n下一步：\(nextNote)" }
             case "arrived":
                 instruction = "已到达 \(reply["name"] as? String ?? "")"
+            case "ended":
+                instruction = statusText
+                destination = "—"
             default:
                 instruction = statusText
             }
@@ -477,9 +516,7 @@ final class Bridge: ObservableObject {
         default:
             break
         }
-        for phrase in announcer.phrases(for: reply) {
-            speak(phrase)
-        }
+        voice.handle(reply)
     }
 
     func addLog(_ text: String) {

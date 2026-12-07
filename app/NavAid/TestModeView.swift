@@ -4,7 +4,7 @@ struct TestModeView: View {
     @ObservedObject private var bridge = Bridge.shared
     @AppStorage(Bridge.locationSourceKey) private var locationSource = "phone"
     @State private var testDestination = ""
-    @State private var testSpeech = "前方20米，向左转"
+    @State private var testSpeech = "In 20 meters, turn left."
     @State private var showSettings = false
     // 启动参数 -openPhoneCamera YES 直接打开（模拟器测试用）
     @State private var showPhoneCamera = UserDefaults.standard.bool(forKey: "openPhoneCamera")
@@ -36,7 +36,7 @@ struct TestModeView: View {
             } header: {
                 Text("路线语音")
             } footer: {
-                Text("把文字合成语音，发给 ESP32 的扬声器；设置里打开「也在 iPhone 上播放」时手机也会读。导航时路线指令会自动朗读。")
+                Text("用英文（en-US）合成语音，发给 ESP32 的扬声器；设置里打开「也在 iPhone 上播放」时手机也会读。导航时路线指令和前方行人、自行车、汽车的提醒会自动朗读。")
             }
 
             CameraSection(bridge: bridge)
@@ -71,6 +71,7 @@ struct TestModeView: View {
                     let text = testDestination.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty { bridge.sendTestDestination(text) }
                 }
+                Button("结束导航", role: .destructive) { bridge.endNavigation() }
             } header: {
                 Text("手动输入目的地")
             } footer: {

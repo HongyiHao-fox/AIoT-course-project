@@ -41,9 +41,9 @@ struct LineFramer {
 }
 
 enum DeviceMessage {
-    /// 字典 -> 一行 JSON（带 \n）
+    /// 字典 -> 一行 JSON（带 \n）。键按字母排序，同样的消息每次编码都一样
     static func encode(_ message: [String: Any]) -> Data {
-        var data = (try? JSONSerialization.data(withJSONObject: message)) ?? Data("{}".utf8)
+        var data = (try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])) ?? Data("{}".utf8)
         data.append(0x0A)
         return data
     }
@@ -203,6 +203,52 @@ enum SpeakerStream {
         return stride(from: 0, to: stream.count, by: size).map {
             stream.subdata(in: $0..<min($0 + size, stream.count))
         }
+    }
+
+    // 片段号：高 2 位是类别（0 路线、1 视觉提醒），低 14 位是序号。
+    // 只有回过 hello v2 的固件才看类别；旧固件当成普通编号
+    static func clipID(sequence: UInt16, kind: SpeechKind) -> UInt16 {
+        kind.rawValue << 14 | (sequence & 0x3FFF)
+    }
+}
+
+// 等着写进 SPEAKER 特征的语音，按片段排队。每包至少 20 字节，所以发出去的第一包总带着完整的 12 字节片头
+struct SpeakerOutbox {
+    private var clips: [(id: UInt16, chunks: [Data], next: Int, sentBytes: Int)] = []
+
+    var isEmpty: Bool { clips.isEmpty }
+
+    // 下一包属于哪一句、是不是这一句的最后一包（只看不取）
+    var upcoming: (id: UInt16, last: Bool)? {
+        clips.first.map { ($0.id, $0.next + 1 == $0.chunks.count) }
+    }
+
+    mutating func add(id: UInt16, stream: Data, chunkSize: Int) {
+        let chunks = SpeakerStream.chunks(stream, size: chunkSize)
+        if !chunks.isEmpty { clips.append((id, chunks, 0, 0)) }
+    }
+
+    // 下一包；last 表示写完这一包这一段就发完了
+    mutating func next() -> (chunk: Data, id: UInt16, last: Bool)? {
+        guard !clips.isEmpty else { return nil }
+        let id = clips[0].id
+        let chunk = clips[0].chunks[clips[0].next]
+        clips[0].next += 1
+        clips[0].sentBytes += chunk.count
+        let last = clips[0].next == clips[0].chunks.count
+        if last { clips.removeFirst() }
+        return (chunk, id, last)
+    }
+
+    // 停发一段：还没开始发、发了一部分（返回已发字节数，包括片头）、或者已经不在队列里
+    mutating func abort(id: UInt16) -> ClipAbort {
+        guard let index = clips.firstIndex(where: { $0.id == id }) else { return .notQueued }
+        let clip = clips.remove(at: index)
+        return clip.sentBytes > 0 ? .partial(clip.sentBytes) : .unsent
+    }
+
+    mutating func removeAll() {
+        clips.removeAll()
     }
 }
 

@@ -9,6 +9,7 @@ struct RealModeView: View {
         List {
             Section {
                 InstructionCard(bridge: bridge)
+                Button("结束导航", role: .destructive) { bridge.endNavigation() }
             }
 
             CameraSection(bridge: bridge)

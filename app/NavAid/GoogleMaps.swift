@@ -38,8 +38,8 @@ struct GoogleMapsClient: MapsService {
     static let searchRadiusM = 2000.0
 
     var apiKey: String
-    // 导航文字、地点名称的语言
-    var language = "zh-CN"
+    // 导航文字、地点名称的语言：用户听到的播报是英文，所以请求英文指令（街道、地点的正式名称不变）
+    var language = SpeechEngine.language
 
     func searchPlace(_ query: String, near origin: LatLng) async throws -> Place? {
         let body: [String: Any] = [

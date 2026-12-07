@@ -55,6 +55,28 @@ def _send_recording(nav, request_id, session, should_stop):
             print("录音已发给手机，等待返回路线")
 
 
+def _report_to_phone(nav, speaker, emergency_on, reported):
+    """回复 hello，报告语音播放进度和紧急告警（只发给回过 hello v2 的 App）。返回已报告的告警状态。"""
+    speech = nav.speech
+    if nav.conn is None or speech is None:
+        return reported
+    try:
+        if nav.hello_pending:
+            nav.send_json({"t": "hello", "v": 2}, session=nav.session)
+            nav.hello_pending = False
+        if speech.version < 2:
+            return reported
+        if emergency_on != reported:
+            nav.send_json({"t": "emergency", "on": emergency_on}, session=nav.session)
+            reported = emergency_on
+        if speaker.events:
+            clip_id, state = speaker.events.pop(0)
+            nav.send_json({"t": "speech", "id": clip_id, "state": state}, session=nav.session)
+    except OSError as error:
+        print("语音状态 BLE 发送失败", error)
+    return reported
+
+
 def main():
     import _thread
     from machine import Pin
@@ -67,6 +89,8 @@ def main():
     uart = None
     emergency_playback = None
     emergency_latched = False
+    emergency_reported = False
+    reported_session = None
     stopping = False
     audio_running = False
     cancel_recording = False
@@ -144,7 +168,7 @@ def main():
             urgent = max(radar_level, ultra_level) == 2
             if urgent and not emergency_latched and emergency_playback is None:
                 cancel_recording = True
-                speaker.pause()  # 保留路线队列，解除危险后从被打断的句首重播。
+                speaker.interrupt()  # 路线语音解除危险后从被打断的句首重播，视觉提醒丢掉。
                 video.close()
                 print("紧急危险，雷达等级", radar_level, "超声波 cm", ultrasonic_readings)
                 emergency_playback = wav_playback(EMERGENCY_WAV_PATH)
@@ -170,7 +194,7 @@ def main():
                         print("请先用手机连接 NavAid")
                     else:
                         video.close()
-                        speaker.pause()
+                        speaker.interrupt()
                         request_id += 1
                         cancel_recording = False
                         audio_running = True
@@ -197,6 +221,11 @@ def main():
             if nav.speech is not None and nav.speech.incoming and video.camera is not None:
                 video.close()
             speech_busy = speaker.poll(nav.speech, audio_running or emergency_busy)
+            if nav.session != reported_session:
+                reported_session = nav.session
+                emergency_reported = False
+            if not audio_running:
+                emergency_reported = _report_to_phone(nav, speaker, emergency_busy, emergency_reported)
             if (not emergency_busy and not audio_running and not speech_busy and
                     (nav.conn is None or distance_due_in > DISTANCE_TX_GUARD_MS)):
                 for _ in range(VIDEO_CHUNKS_PER_LOOP):

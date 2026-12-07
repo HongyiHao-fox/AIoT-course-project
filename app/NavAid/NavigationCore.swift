@@ -55,6 +55,41 @@ enum Geo {
     }
 }
 
+// 一个定位能不能拿来导航（iPhone 的 GPS 和 ESP32 发来的 GPS 都用这个判断）
+enum FixCheck: Equatable {
+    case ok, invalid, simulated, stale, inaccurate
+
+    var reason: String {
+        switch self {
+        case .ok: "可用"
+        case .invalid: "坐标无效"
+        case .simulated: "是模拟位置"
+        case .stale: "定位太旧"
+        case .inaccurate: "精度不够"
+        }
+    }
+}
+
+enum FixFilter {
+    // 精度比这个差（米）的定位不用：纽约高楼之间 GPS 可能漂几十米
+    static let maxAccuracyM = 65.0
+    // 比这个旧（秒）的定位不用：刚开始定位时系统可能先给一个缓存的旧位置
+    static let maxAgeS = 10.0
+
+    // accuracy、age 不知道时传 nil（ESP32 的消息可能不带）
+    static func check(
+        lat: Double, lng: Double, accuracy: Double?, age: Double?,
+        simulated: Bool = false, allowSimulated: Bool = false
+    ) -> FixCheck {
+        guard lat.isFinite, lng.isFinite, abs(lat) <= 90, abs(lng) <= 180, lat != 0 || lng != 0 else { return .invalid }
+        if let accuracy, !(accuracy >= 0) { return .invalid }
+        if simulated && !allowSimulated { return .simulated }
+        if let age, age > maxAgeS { return .stale }
+        if let accuracy, !simulated, accuracy > maxAccuracyM { return .inaccurate }
+        return .ok
+    }
+}
+
 struct RouteProgress {
     let step: Int
     let toNextM: Double

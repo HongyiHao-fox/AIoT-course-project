@@ -9,11 +9,6 @@ final class LocationProvider: NSObject, ObservableObject {
     static let isSimulator = false
     #endif
 
-    /// 精度比这个差（米）的定位不用：纽约高楼之间 GPS 可能漂几十米
-    static let maxAccuracyM: CLLocationAccuracy = 65
-    /// 比这个旧（秒）的定位不用：刚开始定位时系统可能先给一个缓存的旧位置
-    static let maxAgeS: TimeInterval = 10
-
     @Published private(set) var status = "未开始"
 
     /// 收到一个可以用的新位置
@@ -106,8 +101,7 @@ extension LocationProvider: CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        // 精度小于 0 表示这次定位无效
-        guard let location = locations.last, location.horizontalAccuracy >= 0 else { return }
+        guard let location = locations.last else { return }
         let accuracy = location.horizontalAccuracy
 
         if manager.accuracyAuthorization == .reducedAccuracy {
@@ -115,16 +109,21 @@ extension LocationProvider: CLLocationManagerDelegate {
             return
         }
         let simulated = Self.isSimulated(location)
-        if simulated && !allowSimulated {
+        switch FixFilter.check(
+            lat: location.coordinate.latitude, lng: location.coordinate.longitude,
+            accuracy: accuracy, age: -location.timestamp.timeIntervalSinceNow,
+            simulated: simulated, allowSimulated: allowSimulated
+        ) {
+        case .ok:
+            break
+        case .invalid, .stale:
+            return  // 无效（精度小于 0）或缓存的旧位置
+        case .simulated:
             status = Self.isSimulator
                 ? Self.realModeOnSimulator
                 : "位置是 Xcode 模拟的，真实模式不用。Xcode 底部定位按钮选 Don't Simulate Location"
             return
-        }
-        if -location.timestamp.timeIntervalSinceNow > Self.maxAgeS {
-            return  // 缓存的旧位置
-        }
-        if !simulated && accuracy > Self.maxAccuracyM {
+        case .inaccurate:
             status = String(format: "GPS 信号弱（±%.0f 米），等待更准的位置…", accuracy)
             return
         }

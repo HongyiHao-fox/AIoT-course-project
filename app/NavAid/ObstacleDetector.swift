@@ -9,8 +9,16 @@ nonisolated struct Obstacle: Identifiable, Sendable {
     let confidence: Float
     let box: CGRect
 
+    // 框中心的横坐标（画面宽为 1）：小于 0.4 在左，大于 0.6 在右，中间是正前方
+    static let leftEdge = 0.4
+    static let rightEdge = 0.6
+
+    static func position(midX: Double) -> String {
+        midX < leftEdge ? "left" : (midX > rightEdge ? "right" : "center")
+    }
+
     var position: String {
-        box.midX < 0.4 ? "left" : (box.midX > 0.6 ? "right" : "center")
+        Self.position(midX: Double(box.midX))
     }
 
     var positionName: String {

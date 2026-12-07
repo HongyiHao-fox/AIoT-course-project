@@ -1,6 +1,6 @@
 # 工作记录（下次从这里接着做）
 
-最后更新：2026-12-04
+最后更新：2026-12-06
 
 ## 现在的系统
 
@@ -12,10 +12,13 @@ iPhone App（app/NavAid）
   ├─ 视频：160×120 RGB565 → YOLO26s（手机上）→ obstacles 发回 ESP32
   ├─ 导航：iPhone 直接调用 Google Places + Routes（默认，"本机模式"）
   │        或者转发给云端 server/app.py（设置里切换，"云端模式"，备用）
-  └─ 路线语音：iOS 合成语音 → 8 kHz PCM → SPEAKER 特征发给 ESP32，同时在 iPhone 上播放
+  ├─ 路线语音：iOS 合成英文语音（en-US）→ 8 kHz PCM → SPEAKER 特征发给 ESP32，也可以在 iPhone 上播放
+  └─ 视觉提醒：导航中 YOLO 多帧确认 → "Pedestrian / Bicycle / Car ahead."，优先级低于路线语音
 ```
 
-决定（2026-12-04）：不要云端服务器，iPhone 直接调用 Google（方案 B）。密钥填在 App 的设置里，只存在手机上。导航文字用中文（zh-CN），手机系统是英文也一样。
+决定（2026-12-04）：不要云端服务器，iPhone 直接调用 Google（方案 B）。密钥填在 App 的设置里，只存在手机上。
+
+决定（2026-12-06，取代 12-04 的 zh-CN）：用户听到的播报全部用英文（en-US）：Google 指令、概况、转弯、到达、出错提示、视觉提醒、板端紧急提示音。界面、串口日志和说明可以用中文。街道和目的地保留正式名称。
 
 ## 已完成
 
@@ -25,6 +28,10 @@ iPhone App（app/NavAid）
 | 12-04 | 路线语音：概况、每一步、转弯前 20 米提醒、到达；发给 ESP32 扬声器，也可以在 iPhone 上播放 | RouteAnnouncer.swift、SpeechEngine.swift、BLEManager.swift（sendSpeaker）、BLEProtocol.swift（SpeakerStream） |
 | 12-04 | 模块 1：iPhone 本机导航（移植自 route_progress.py、nav_server.py、device.py） | NavigationCore.swift、GoogleMaps.swift、LocalNavigator.swift |
 | 12-04 | 清理（A 组）+ 模拟 ESP32 移到 `app/legacy/simulation/`：只在真 ESP32 + 真 iPhone 上运行 | 见下面「已清理」 |
+| 12-06 | 英文逐步播报：en-US 声音和 Google 指令；按 行程 / 路线 / 步骤 去重（`trip`、`route`、`step`）；过滤无效、过旧（>10 秒）、精度差（>65 米）的定位；到达后结束行程；「结束导航」按钮 | RouteAnnouncer.swift、LocalNavigator.swift、NavigationCore.swift（FixFilter）、server/app.py、server/device.py、nav_server.py |
+| 12-06 | YOLO 主动提醒（行人、自行车、汽车）：跨帧匹配、最近 3 帧 2 次在中间、离场 / 冷却 / 断帧处理 | ObstacleAlerter.swift、Bridge.handleFrame |
+| 12-06 | 语音优先级：紧急告警 > 路线 > 视觉；过期的不说；中途停发（协议 v2：hello、speech_cancel、speech、emergency） | SpeechQueue.swift、BLEManager.swift、固件 speaker_stream.py、speaker.py、ble.py、nav_main.py |
+| 12-06 | 测试：`app/Tests/`（Swift，GPS 轨迹、检测框、模拟 BLE）+ `esp32_file/tests/`（固件回放） | `app/Tests/run_tests.sh` |
 
 ## 测试结果（2026-12-04）
 
@@ -37,6 +44,13 @@ iPhone App（app/NavAid）
   - 原地再报一次 GPS：只更新进度，不再请求 Google，也不重复播报
 - App 编译没有警告；真 iPhone 16 Pro 上视频和 YOLO 正常
 - 清理以后重新编译通过，本机导航 37/37 仍然通过
+
+## 测试结果（2026-12-06）
+
+- `app/Tests/run_tests.sh`：Swift 131 项全部通过，固件回放 27 项全部通过；`pytest server voice_recognized` 26 项通过
+- iOS 模拟器编译通过，没有警告
+- 真实 Whisper 识别 `app/legacy/simulation/test_audio.wav`："Take me to the Butler Library" → 云端（假的 Google）回 dest ok + nav ok，Google 请求都是 en-US
+- 还没在真机上验证：Xcode 真机运行、真实 GPS 步行、ESP32 喇叭试听、紧急提示音（文件要自己生成，见 `esp32_file/README.md`）
 
 ## 待办（按顺序）
 
@@ -56,9 +70,13 @@ iPhone App（app/NavAid）
    - `server/`、`voice_recognized/`、`Dockerfile`、`.gcloudignore`、`deploy/`
    - App 里的 `CloudClient.swift` 和云端模式
 5. 下面「代码检查」里列的清理
-6. 告诉队友：
-   - `esp32_file/main.py` 被改名成 `nav_main.py`，开机不会自动运行
-   - ESP32 端扬声器接收和播放还没做
+6. 告诉队友（固件这次按需求改了）：
+   - `navaid/speaker_stream.py`：`cut`、`cancel`、`version`；`navaid/ble.py`：`_dispatch`（hello、speech_cancel）
+   - `drivers/speaker.py`：路线 / 视觉两类片段、`interrupt()`、视觉片段最多等 2.5 秒、播放事件
+   - `nav_main.py`：紧急告警和按键改用 `speaker.interrupt()`；`_report_to_phone` 回 hello、报告 speech / emergency
+   - 板端要上传 `/emergency_warning.wav`（英文，做法见 `esp32_file/README.md`）
+   - 电脑测试：`python -m pytest -q esp32_file/tests`
+8. 真机验证（见下面「真机最短验证步骤」）
 7. 语音延迟：一句话要等差不多和它一样长的时间才传完（约 96 KB / 6 秒）
    - 可以缩短句子、用 μ-law 压缩，或者边收边播
 
@@ -92,10 +110,10 @@ iPhone App（app/NavAid）
 
 ### 重复的代码
 - `MapsError`（GoogleMaps.swift）和 `CloudError`（CloudClient.swift）完全一样
-- `Bridge.handleGPS` 把 lat/lng 解析了两遍（第 213 和 220 行）
+- ~~`Bridge.handleGPS` 把 lat/lng 解析了两遍~~（12-06 已改，同时加了 FixFilter）
 - 有两个 `ObstacleDetector`（Bridge 一个，PhoneCamera 一个）：两边都用时，YOLO 模型会在内存里加载两份
 - `LocationProvider`：同样的状态文字写了两遍（没有定位权限、模拟器提示）
-- `"zh-CN"` 写在两个地方：`SpeechEngine.language`、`GoogleMapsClient.language`
+- ~~`"zh-CN"` 写在两个地方~~（12-06 已改：`GoogleMapsClient.language` 用 `SpeechEngine.language` = en-US）
 - 导航逻辑 Python 和 Swift 各有一份：
   - `route_progress.py` ↔ NavigationCore.swift
   - `nav_server.py` ↔ GoogleMaps.swift
@@ -121,11 +139,21 @@ iPhone App（app/NavAid）
 - `esp32_file/README.md` 写的是 `main.py`，实际文件叫 `nav_main.py`
 - `demos/` 不是重复：它们是调用主模块的小测试
 
+## 真机最短验证步骤
+
+1. ESP32：上传 `firmware/` 和 `/emergency_warning.wav`，Ctrl+D 重启
+2. iPhone：Xcode 装 App，测试模式 →「路线语音」点「朗读」：ESP32 喇叭说 "In 20 meters, turn left."
+3. 本机导航：设置选「iPhone + Google」，测试模式「位置来源」选 iPhone GPS，输入 "Butler Library" 发送，边走边听：概况、当前指令、转弯前 "In 20 meters, …"、转弯后新指令、"You’ve arrived at …"
+4. 云端导航：电脑运行 `python server/app.py`，App 设置里导航方式选「云端服务器」并填地址；真实模式按 ESP32 录音键说 "Take me to the Butler Library"，日志「听到：…」，喇叭播英文概况
+5. YOLO：导航中让自行车从右边进入画面中间，只听到一次 "Bicycle ahead."
+6. 紧急：导航中用手挡住超声波（30 cm 以内），喇叭停下路线语音、播提示音；移开后路线语音从句首重播，不补视觉提醒
+
 ## 下次怎么接着做
 
 - 编译 App：用 Xcode 打开 `app/NavAid.xcodeproj`，选 iPhone，按 ⌘R
   - 需要真的 ESP32 和真的 iPhone（模拟 ESP32 已经移到 `app/legacy/simulation/`）
 - 本机导航要先在 App 设置里选「iPhone + Google」，并填 Google 密钥
+- 不用真机的测试：`PYTHON=~/miniconda3/envs/AIoT/bin/python app/Tests/run_tests.sh`
 - 密钥的本地副本在 `voice_recognized/api.txt`（已经在 .gitignore 里）。不要提交，也不要贴到聊天或日志里
 - 规矩：
   - 一次只做一个模块，做完停下来确认
