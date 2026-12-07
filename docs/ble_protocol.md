@@ -175,8 +175,8 @@ ESP32                         iPhone                        cloud
   │ ◀──────────── nav: ok / arrived ◀───────────────────────────│
 ```
 
-## Testing without the real firmware
+## Testing
 
-Open the iPhone app's **测试模式** (Test mode) and turn on **模拟 ESP32 按键和录音** (simulate ESP32 button and recording). The app then pretends to be the ESP32: it sends a test recording and a test video frame through the same code path as real Bluetooth, so you can check the whole flow without any hardware.
+Test with the real ESP32 and a real iPhone. The old simulated ESP32 (test recording and test video frame) is kept in `app/legacy/simulation/` and is no longer built into the app.
 
 The ESP32 firmware itself is in `esp32_file/`.
