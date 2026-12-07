@@ -5,7 +5,6 @@ struct CloudError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// 和云端（server/app.py）通信
 struct CloudClient {
     var baseURL: String
     var token: String

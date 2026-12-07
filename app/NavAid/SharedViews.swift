@@ -242,7 +242,6 @@ struct SettingsView: View {
                         SecureField("设备密码（没有设置可以留空）", text: $token)
                             .accessibilityLabel("设备密码")
                         Button("测试连接") { bridge.checkCloud() }
-                        LabeledContent("状态", value: bridge.cloudStatus)
                     } header: {
                         Text("云端")
                     } footer: {

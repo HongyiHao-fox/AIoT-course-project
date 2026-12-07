@@ -38,7 +38,7 @@ private struct HomeView: View {
                 NavigationLink(value: Bridge.Mode.test) {
                     ModeCard(
                         title: "测试模式",
-                        detail: "开发和调试用。可以模拟 ESP32、手动输入目的地、使用模拟器或 Xcode 的模拟位置，查看详细记录。",
+                        detail: "开发和调试用。可以手动输入目的地、试听路线语音、用 iPhone 摄像头识别、使用 Xcode 的模拟位置，查看详细记录。",
                         systemImage: "wrench.and.screwdriver",
                         tint: .orange
                     )

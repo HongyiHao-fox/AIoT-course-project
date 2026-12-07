@@ -20,7 +20,7 @@ struct RealModeView: View {
             } header: {
                 Text("状态")
             } footer: {
-                Text("真实模式只用真的 ESP32 和 iPhone 的真实 GPS；模拟位置和模拟 ESP32 都不会使用。")
+                Text("真实模式只用真的 ESP32 和 iPhone 的真实 GPS，不使用模拟位置。")
             }
 
             Section("导航") {

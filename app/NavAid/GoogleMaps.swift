@@ -2,8 +2,6 @@ import Foundation
 
 struct Place {
     let name: String
-    let address: String
-    let placeID: String
     let location: LatLng
 }
 
@@ -20,7 +18,6 @@ struct RouteStep {
 
 struct WalkRoute {
     let distanceM: Int
-    let duration: String
     let steps: [RouteStep]
 }
 
@@ -53,7 +50,7 @@ struct GoogleMapsClient: MapsService {
                 "radius": Self.searchRadiusM,
             ]],
         ]
-        let fields = "places.id,places.displayName,places.formattedAddress,places.location"
+        let fields = "places.displayName,places.location"
         return Self.parsePlace(try await post(Self.placesURL, fieldMask: fields, body: body))
     }
 
@@ -66,7 +63,6 @@ struct GoogleMapsClient: MapsService {
         ]
         let fields = [
             "routes.distanceMeters",
-            "routes.duration",
             "routes.legs.steps.distanceMeters",
             "routes.legs.steps.navigationInstruction",
             "routes.legs.steps.startLocation",
@@ -105,8 +101,6 @@ struct GoogleMapsClient: MapsService {
             guard let location = latLng(place["location"]) else { continue }
             return Place(
                 name: (place["displayName"] as? [String: Any])?["text"] as? String ?? "",
-                address: place["formattedAddress"] as? String ?? "",
-                placeID: place["id"] as? String ?? "",
                 location: location
             )
         }
@@ -132,7 +126,6 @@ struct GoogleMapsClient: MapsService {
         }
         return WalkRoute(
             distanceM: route["distanceMeters"] as? Int ?? 0,
-            duration: route["duration"] as? String ?? "",
             steps: steps
         )
     }

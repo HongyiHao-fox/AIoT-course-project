@@ -3,7 +3,6 @@ import CoreLocation
 import Foundation
 import UIKit
 
-/// 中转站：ESP32 →（蓝牙）→ iPhone →（网络）→ 云端，再把云端的回复发回 ESP32
 final class Bridge: ObservableObject {
     /// App 启动时就创建，这样被系统在后台叫醒时蓝牙也能马上恢复
     static let shared = Bridge()
@@ -15,8 +14,7 @@ final class Bridge: ObservableObject {
 
     static let serverURLKey = "serverURL"
     static let tokenKey = "deviceToken"
-    static let simulateKey = "simulateDevice"
-    /// 位置来源："phone" = iPhone 的 GPS（默认），"esp32" = ESP32 的 GPS 模块
+
     static let locationSourceKey = "locationSource"
     /// 视频颜色不对（红蓝颠倒、花屏）时打开：RGB565 按低字节在前解析
     static let swapColorBytesKey = "swapColorBytes"
@@ -44,7 +42,6 @@ final class Bridge: ObservableObject {
     @Published private(set) var destination = "—"
     @Published private(set) var instruction = "—"
     @Published private(set) var cloudStatus = "还没有连接"
-    @Published private(set) var simulating = false
     @Published private(set) var log: [LogEntry] = []
 
     // 摄像头：ESP32 视频的最新一帧和在 iPhone 上识别出的障碍物
@@ -81,7 +78,6 @@ final class Bridge: ObservableObject {
     private let detector = ObstacleDetector()
     private var detecting = false
     private var lastObstacleSummary: String?
-    private var fakeDevice: FakeDevice?
     private var gpsInFlight = false
     private var lastGPSUpload = Date.distantPast
     private var lastNavStatus = ""
@@ -116,26 +112,11 @@ final class Bridge: ObservableObject {
             self.video.reset()
             self.loggedNoSpeaker = false
             self.frameTimes.removeAll()
-            if ready {
-                self.framer.reset()
-                // 真的 ESP32 连上了，就不再模拟
-                if self.simulating {
-                    self.setSimulation(false)
-                    self.addLog("检测到真的 ESP32，已自动关闭模拟")
-                }
-            }
+            if ready { self.framer.reset() }
         }
         location.onLocation = { [weak self] fix in self?.receivePhoneLocation(fix) }
         if usesPhoneGPS {
             location.start()
-        }
-        // 模拟开关不跨启动保存：每次打开 App 默认用真的 ESP32。
-        // 只有用启动参数 -simulateDevice YES 启动时才自动模拟（模拟器测试用）。
-        let launchedForSimulation = ProcessInfo.processInfo.arguments.contains("-" + Self.simulateKey)
-            && UserDefaults.standard.bool(forKey: Self.simulateKey)
-        UserDefaults.standard.removeObject(forKey: Self.simulateKey)  // 清掉旧版本保存的"开"
-        if launchedForSimulation {
-            setSimulation(true)
         }
     }
 
@@ -166,17 +147,17 @@ final class Bridge: ObservableObject {
         handleGPS(message, line: DeviceMessage.encode(message).dropLast())
     }
 
-    // MARK: - 来自 ESP32 的数据（真蓝牙和模拟设备都走这里）
+    // MARK: - 来自 ESP32 的数据
 
     /// TX 特征收到的数据块，拼成整行再处理
-    func receiveTX(_ chunk: Data) {
+    private func receiveTX(_ chunk: Data) {
         for line in framer.append(chunk) {
             handleLine(line)
         }
     }
 
     /// AUDIO 特征收到的录音数据
-    func receiveAudio(_ chunk: Data) {
+    private func receiveAudio(_ chunk: Data) {
         audio.append(chunk)
     }
 
@@ -228,7 +209,7 @@ final class Bridge: ObservableObject {
     }
 
     // VIDEO 特征收到的一包：拼满一帧就交给 YOLO
-    func receiveVideo(_ packet: Data) {
+    private func receiveVideo(_ packet: Data) {
         let droppedBefore = video.dropped
         let frame = video.append(packet)
         if video.dropped != droppedBefore { updateVideoStatus() }
@@ -323,8 +304,7 @@ final class Bridge: ObservableObject {
         mode = newMode
         switch newMode {
         case .real:
-            // 真实模式：不模拟 ESP32，只用 iPhone 的真实 GPS
-            setSimulation(false)
+            // 真实模式：只用 iPhone 的真实 GPS
             location.allowSimulated = false
             if usesPhoneGPS {
                 location.start()
@@ -340,7 +320,6 @@ final class Bridge: ObservableObject {
 
     /// 回到首页
     func leaveMode() {
-        setSimulation(false)
         mode = nil
     }
 
@@ -372,34 +351,9 @@ final class Bridge: ObservableObject {
         }
     }
 
-    /// 打开 / 关闭模拟 ESP32（在模拟器里或没有硬件时测试）
-    func setSimulation(_ on: Bool) {
-        guard on != simulating, !(on && mode == .real) else { return }
-        simulating = on
-        if on {
-            let device = FakeDevice(bridge: self)
-            fakeDevice = device
-            framer.reset()
-            addLog("模拟 ESP32 已开始")
-            device.start()
-        } else {
-            fakeDevice?.stop()
-            fakeDevice = nil
-            addLog("模拟 ESP32 已停止")
-        }
-    }
-
-    /// 模拟设备：再按一次按键，重新发送录音
+    /// iPhone 摄像头识别的结果也发给 ESP32
     func sendObstaclesToDevice(_ obstacles: [Obstacle]) {
         sendToDevice(Self.obstacleMessage(obstacles))
-    }
-
-    func sendSimulatedImage() {
-        fakeDevice?.sendTestImage()
-    }
-
-    func resendSimulatedRecording() {
-        fakeDevice?.sendRecording()
     }
 
     // MARK: - 转发
@@ -453,7 +407,7 @@ final class Bridge: ObservableObject {
         if UserDefaults.standard.object(forKey: Self.speakOnPhoneKey) as? Bool ?? true {
             speech.speakOnPhone(text)
         }
-        guard ble.hasSpeaker || fakeDevice != nil else {
+        guard ble.hasSpeaker else {
             if ble.isReady && !loggedNoSpeaker {
                 loggedNoSpeaker = true
                 addLog("ESP32 固件还没有扬声器特征，语音只在 iPhone 上播放")
@@ -478,7 +432,6 @@ final class Bridge: ObservableObject {
                 speechClipID &+= 1
                 let stream = SpeakerStream.encode(pcm, id: speechClipID, sampleRate: Int(SpeechEngine.sampleRate))
                 ble.sendSpeaker(stream)
-                fakeDevice?.receiveSpeaker(stream)
             } else {
                 addLog("语音合成失败：\(text)")
             }
@@ -487,9 +440,8 @@ final class Bridge: ObservableObject {
     }
 
     private func sendToDevice(_ message: [String: Any]) {
-        // 真的 ESP32 连着就发给它（没连上时 send 什么都不做）；模拟时也记到日志里
+        // 没连上 ESP32 时 send 什么都不做
         ble.send(DeviceMessage.encode(message))
-        fakeDevice?.receive(message)
     }
 
     /// 在界面上显示云端回复
@@ -499,10 +451,10 @@ final class Bridge: ObservableObject {
         switch reply["t"] as? String {
         case "heard":
             heard = reply["text"] as? String ?? ""
-            if !simulating { addLog("听到：\(heard)") }
+            addLog("听到：\(heard)")
         case "dest":
             destination = status == "ok" ? (reply["name"] as? String ?? "") : statusText
-            if !simulating { addLog("目的地：\(destination)") }
+            addLog("目的地：\(destination)")
         case "nav":
             switch status {
             case "ok":
@@ -520,7 +472,7 @@ final class Bridge: ObservableObject {
             }
             if status != lastNavStatus {
                 lastNavStatus = status
-                if !simulating { addLog("导航：\(statusText)") }
+                addLog("导航：\(statusText)")
             }
         default:
             break
