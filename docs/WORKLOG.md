@@ -68,9 +68,18 @@ iPhone App（app/NavAid）
 - 板子先回复：`{"t":"record","state":"start","seconds":5}`，紧急告警时回 `busy`；正在录音时不回复。App 3 秒等不到回复就恢复按钮，并写日志
 - 改了：`navaid/ble.py`（`record_pending`）、`nav_main.py`（`_want_recording`，实体按键也走这里）、`Bridge.swift`、`SharedViews.swift`（`RecordButton`）、两个模式页面、`docs/ble_protocol.md`
 - 板子要重新上传 `navaid/ble.py` 和 `nav_main.py`
-- 本机导航还不能识别录音，接下来做模块 2
+- 真机试过：按钮发出请求，板子回复开始录音，App 收到 5.0 秒录音
 - 测试：Swift 134 项、固件 35 项全部通过，模拟器编译通过
 - 断开原因日志改成只在 iOS 报错时记：App 连不上时每隔几秒会重试，取消上一次连接不算断开
+
+### 模块 2：iPhone 本机识别 ESP32 的录音（2026-12-07）
+
+- `AudioRecognizer.swift`：`Transcriber` 协议和 `AppleTranscriber`（Apple Speech，en-US）。手机支持就离线识别，不支持时用 Apple 的服务器；30 秒超时；录音里没人说话当成没听清
+- `LocalNavigator.setDestination(recording:transcriber:failed:)`：识别成文字后交给 `setDestination(heard:)`。识别出错也当成没听清（ESP32 会说请再说一次），原因写进日志「识别失败：…」
+- `Bridge.finishAudio()`：本机模式日志「录音 5.0 秒，正在 iPhone 上识别…」→「听到：…」→ 目的地、路线
+- `Info.plist` 加了 `NSSpeechRecognitionUsageDescription`。第一次识别时 iPhone 会问要不要允许语音识别
+- 测试：Mac 上用假的识别器测了识别成功、没人说话、出错三种情况。Swift 144 项、固件 35 项全部通过，模拟器编译没有警告
+- 还没在真机上试真正的识别
 
 ## 待办（按顺序）
 
@@ -82,9 +91,7 @@ iPhone App（app/NavAid）
      3. 设每日配额
    - 设好后再测一次，应该返回 403
    - 注意：设好以后，Python 服务器用不了这把密钥
-2. **模块 2：iPhone 本机识别 ESP32 的录音**（还没开始）
-   - 用 Apple Speech 识别 16 kHz 录音（en-US），结果交给 `LocalNavigator.setDestination(heard:)`
-   - 入口在 `Bridge.finishAudio()`，现在本机模式只记一条日志
+2. **真机试模块 2**：本机模式按「说目的地」，说 "Take me to the Butler Library"
 3. 超声波：App 里显示 `{"t":"ultrasonic"}`，本机模式现在直接忽略
 4. 模块 2 确认能用以后，经你同意，把云端相关的东西移到 `legacy/`：
    - `server/`、`voice_recognized/`、`Dockerfile`、`.gcloudignore`、`deploy/`
@@ -164,9 +171,10 @@ iPhone App（app/NavAid）
 1. ESP32：上传 `firmware/` 和 `/emergency_warning.wav`，Ctrl+D 重启
 2. iPhone：Xcode 装 App，测试模式 →「路线语音」点「朗读」：ESP32 喇叭说 "In 20 meters, turn left."
 3. 本机导航：设置选「iPhone + Google」，测试模式「位置来源」选 iPhone GPS，输入 "Butler Library" 发送，边走边听：概况、当前指令、转弯前 "In 20 meters, …"、转弯后新指令、"You’ve arrived at …"
-4. 云端导航：电脑运行 `python server/app.py`，App 设置里导航方式选「云端服务器」并填地址；真实模式按 ESP32 录音键说 "Take me to the Butler Library"，日志「听到：…」，喇叭播英文概况
-5. YOLO：导航中让自行车从右边进入画面中间，只听到一次 "Bicycle ahead."
-6. 紧急：导航中用手挡住超声波（30 cm 以内），喇叭停下路线语音、播提示音；移开后路线语音从句首重播，不补视觉提醒
+4. 本机语音：设置选「iPhone + Google」，按 App 的「说目的地」或 ESP32 录音键，说 "Take me to the Butler Library"，日志「听到：…」，喇叭播英文概况
+5. 云端导航：电脑运行 `python server/app.py`，App 设置里导航方式选「云端服务器」并填地址；真实模式按 ESP32 录音键说 "Take me to the Butler Library"，日志「听到：…」，喇叭播英文概况
+6. YOLO：导航中让自行车从右边进入画面中间，只听到一次 "Bicycle ahead."
+7. 紧急：导航中用手挡住超声波（30 cm 以内），喇叭停下路线语音、播提示音；移开后路线语音从句首重播，不补视觉提醒
 
 ## 下次怎么接着做
 

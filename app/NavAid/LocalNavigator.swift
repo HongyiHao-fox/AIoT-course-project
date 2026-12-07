@@ -70,6 +70,23 @@ final class LocalNavigator {
         }
     }
 
+    // ESP32 的录音：先识别成英文文字，再和输入的目的地一样处理。
+    // 识别出错当成没听清（用户会听到请再说一次），原因交给 failed 写日志
+    func setDestination(
+        recording wav: Data,
+        transcriber: Transcriber,
+        failed: (Error) -> Void
+    ) async throws -> [[String: Any]] {
+        let text: String
+        do {
+            text = try await transcriber.transcribe(wav: wav)
+        } catch {
+            failed(error)
+            text = ""
+        }
+        return try await setDestination(heard: text)
+    }
+
     // 新的 GPS 位置；accuracy 是精度（米）
     func updateLocation(_ origin: LatLng, accuracy: Double?) async throws -> [[String: Any]] {
         try await serially {

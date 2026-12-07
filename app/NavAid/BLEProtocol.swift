@@ -60,6 +60,9 @@ struct AudioCollector {
         let receivedBytes: Int
         let expectedBytes: Int?
         let seconds: Double
+        // 音量，占满量程的比例（0…1）：峰值和均方根。只算 16 位录音
+        let peak: Double
+        let rms: Double
     }
 
     private(set) var isActive = false
@@ -88,11 +91,14 @@ struct AudioCollector {
         guard isActive else { return nil }
         isActive = false
         let bytesPerSecond = Double(sampleRate * channels * bitsPerSample / 8)
+        let level = bitsPerSample == 16 ? WAV.level(pcm16: pcm) : (peak: 0, rms: 0)
         return Clip(
             wav: WAV.wrap(pcm: pcm, sampleRate: sampleRate, bitsPerSample: bitsPerSample, channels: channels),
             receivedBytes: pcm.count,
             expectedBytes: expectedBytes,
-            seconds: bytesPerSecond > 0 ? Double(pcm.count) / bytesPerSecond : 0
+            seconds: bytesPerSecond > 0 ? Double(pcm.count) / bytesPerSecond : 0,
+            peak: level.peak,
+            rms: level.rms
         )
     }
 }
@@ -254,6 +260,22 @@ struct SpeakerOutbox {
 
 /// 给原始 PCM 加上 44 字节的 WAV 文件头，云端就能直接识别
 enum WAV {
+    // 16 位小端 PCM 的峰值和均方根，占满量程的比例
+    static func level(pcm16 pcm: Data) -> (peak: Double, rms: Double) {
+        let count = pcm.count / 2
+        guard count > 0 else { return (0, 0) }
+        var peak = 0
+        var squares = 0.0
+        pcm.withUnsafeBytes { raw in
+            for index in 0..<count {
+                let sample = Int(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: index * 2, as: Int16.self)))
+                peak = max(peak, abs(sample))
+                squares += Double(sample * sample)
+            }
+        }
+        return (min(1, Double(peak) / 32767), (squares / Double(count)).squareRoot() / 32767)
+    }
+
     static func wrap(pcm: Data, sampleRate: Int, bitsPerSample: Int, channels: Int) -> Data {
         let blockAlign = channels * bitsPerSample / 8
         var wav = Data()

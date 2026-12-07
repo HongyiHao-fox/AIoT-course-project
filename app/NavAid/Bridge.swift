@@ -75,6 +75,7 @@ final class Bridge: ObservableObject {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
+    private let transcriber: Transcriber = AppleTranscriber()
     private let detector = ObstacleDetector()
     private var detecting = false
     private var lastObstacleSummary: String?
@@ -333,15 +334,39 @@ final class Bridge: ObservableObject {
 
     private func finishAudio() {
         guard let clip = audio.finish() else { return }
+        logLevel(clip)
+        saveLastRecording(clip.wav)
         if let expected = clip.expectedBytes, expected != clip.receivedBytes {
             addLog("录音不完整：收到 \(clip.receivedBytes) / \(expected) 字节")
         }
         if usesPhoneNavigation {
-            addLog(String(format: "收到录音 %.1f 秒。本机模式还不能识别录音（下一步做）：请在测试模式里输入目的地，或在设置里切换到云端", clip.seconds))
+            addLog(String(format: "录音 %.1f 秒，正在 iPhone 上识别…", clip.seconds))
+            let transcriber = self.transcriber
+            navigateLocally { [weak self] navigator in
+                try await navigator.setDestination(recording: clip.wav, transcriber: transcriber) { error in
+                    self?.addLog("识别失败：\(error.localizedDescription)")
+                }
+            }
         } else {
             addLog(String(format: "录音 %.1f 秒，正在上传识别…", clip.seconds))
             relay { try await $0.sendAudio(wav: clip.wav) }
         }
+    }
+
+    private func logLevel(_ clip: AudioCollector.Clip) {
+        var text = String(format: "录音音量：最大 %.1f%%，平均 %.2f%%", clip.peak * 100, clip.rms * 100)
+        if clip.peak == 0 {
+            text += "。全是 0：麦克风没有声音，检查 nav_main.py 的 MIC_CHANNEL（left / right）和接线"
+        } else if clip.peak < 0.02 {
+            text += "。声音太小，识别器可能听不出来"
+        }
+        addLog(text)
+    }
+
+    // 最后一段录音存成 Documents/last_recording.wav，可以用 Xcode 或 devicectl 拷到电脑上听
+    private func saveLastRecording(_ wav: Data) {
+        guard let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        try? wav.write(to: folder.appendingPathComponent("last_recording.wav"))
     }
 
     // MARK: - 来自界面的操作

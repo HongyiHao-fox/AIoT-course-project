@@ -295,3 +295,65 @@ func announcerTests() {
     expectEqual(RouteAnnouncer.durationText(Int(59 * RouteAnnouncer.metersPerMinute)), "about 59 minutes", "59 分钟还说分钟")
     expectEqual(RouteAnnouncer.durationText(Int(61 * RouteAnnouncer.metersPerMinute)), "about 1 hour", "1 小时用单数，分钟按 5 分钟取整")
 }
+
+// 假的语音识别：按顺序返回准备好的结果
+final class FakeTranscriber: Transcriber {
+    var results: [Result<String, Error>]
+    private(set) var received: [Data] = []
+
+    init(_ results: [Result<String, Error>]) {
+        self.results = results
+    }
+
+    func transcribe(wav: Data) async throws -> String {
+        received.append(wav)
+        return try results.removeFirst().get()
+    }
+}
+
+func recordingTests(_ fixture: WalkFixture) async throws {
+    section("本机识别 ESP32 的录音（假的识别器）")
+    let origin = fixture.route.steps[0].start!
+    let navigator = LocalNavigator { FakeMaps(place: fixture.place) { _ in fixture.route } }
+    _ = try await navigator.updateLocation(origin, accuracy: 5)
+    let wav = WAV.wrap(pcm: Data(count: 32_000), sampleRate: 16000, bitsPerSample: 16, channels: 1)
+    let transcriber = FakeTranscriber([
+        .success("Take me to the Butler Library."),
+        .success(""),
+        .failure(TranscribeError.notAllowed),
+    ])
+    var errors: [String] = []
+
+    let found = try await navigator.setDestination(recording: wav, transcriber: transcriber) { errors.append($0.localizedDescription) }
+    expectEqual(found.map { $0["t"] as? String ?? "" }, ["heard", "dest", "nav"], "识别出目的地：听到、目的地、第一条指令")
+    expectEqual(found[0]["text"] as? String, "Take me to the Butler Library.", "听到的原话发给 ESP32")
+    expectEqual(found[1]["status"] as? String, "ok", "找到目的地")
+    expectEqual(found[1]["trip"] as? String, "L1", "新行程")
+    expectEqual(transcriber.received, [wav], "录音原样交给识别器")
+
+    let silent = try await navigator.setDestination(recording: wav, transcriber: transcriber) { errors.append($0.localizedDescription) }
+    expectEqual(silent.last?["status"] as? String, "not_understood", "录音里没人说话：没听清")
+
+    let denied = try await navigator.setDestination(recording: wav, transcriber: transcriber) { errors.append($0.localizedDescription) }
+    expectEqual(denied.last?["status"] as? String, "not_understood", "识别出错也当成没听清，用户会听到请再说一次")
+    expectEqual(errors, [TranscribeError.notAllowed.localizedDescription], "出错原因交给日志，只有出错那一次")
+
+    let still = try await navigator.updateLocation(origin, accuracy: 5)
+    expectEqual(still.last?["trip"] as? String, "L1", "没听清不影响当前行程")
+
+    var announcer = RouteAnnouncer()
+    let phrases = denied.flatMap { announcer.handle($0) }.map(\.text)
+    check(phrases.count == 1 && !containsCJK(phrases[0]), "没听清的提示是一句英文：\(phrases)")
+
+    section("录音音量")
+    expectEqual(WAV.level(pcm16: Data(count: 3200)).peak, 0, "全是 0 的录音音量是 0")
+    var pcm = Data()
+    for sample: Int16 in [16384, -16384, 16384, -16384] { pcm.appendLittleEndian(UInt16(bitPattern: sample)) }
+    let level = WAV.level(pcm16: pcm)
+    check(abs(level.peak - 0.5) < 0.001 && abs(level.rms - 0.5) < 0.001, "半量程方波：峰值和均方根都是 50%：\(level)")
+    var collector = AudioCollector()
+    collector.start(["rate": 16000, "bits": 16, "ch": 1, "bytes": pcm.count])
+    collector.append(pcm)
+    let clip = collector.finish()
+    check(abs((clip?.peak ?? 0) - 0.5) < 0.001, "收完的录音带音量")
+}

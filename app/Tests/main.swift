@@ -10,6 +10,7 @@ let fixture = try WalkFixture(url: URL(fileURLWithPath: arguments[1]))
 let traces = arguments.count > 2 ? URL(fileURLWithPath: arguments[2]) : nil
 
 try await navigationTests(fixture: fixture, traces: traces)
+try await recordingTests(fixture)
 announcerTests()
 alerterTests()
 speechTests(traces: traces)

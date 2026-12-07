@@ -21,6 +21,7 @@ swiftc -swift-version 5 -default-isolation MainActor \
     "$APP/NavigationCore.swift" "$APP/GoogleMaps.swift" "$APP/LocalNavigator.swift" \
     "$APP/RouteAnnouncer.swift" "$APP/SpeechQueue.swift" "$APP/ObstacleAlerter.swift" \
     "$APP/ObstacleDetector.swift" "$APP/BLEProtocol.swift" "$APP/SpeechEngine.swift" \
+    "$APP/AudioRecognizer.swift" \
     "$TESTS"/*.swift -o "$BUILD/NavAidTests"
 
 echo "3/4 运行"

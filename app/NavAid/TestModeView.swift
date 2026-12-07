@@ -76,7 +76,7 @@ struct TestModeView: View {
             } header: {
                 Text("目的地")
             } footer: {
-                Text("「说目的地」让 ESP32 录 5 秒，和按 ESP32 上的按键一样；本机导航（iPhone + Google）暂时还不能识别录音，要用云端模式。输入框只在测试时用。")
+                Text("「说目的地」让 ESP32 录 5 秒，和按 ESP32 上的按键一样，用英文说，例如 \"Take me to the Butler Library\"。本机导航在 iPhone 上识别，云端模式由服务器识别。输入框只在测试时用。")
             }
 
             Section("记录") {
