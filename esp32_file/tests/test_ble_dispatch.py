@@ -2,7 +2,7 @@ import pytest
 
 import nav_main
 from drivers.speaker import RouteSpeaker
-from navaid.ble import RX_LIMIT, NavAidBLE
+from navaid.ble import RX_LIMIT, NavAidBLE, _print_received
 from navaid.speaker_stream import SpeakerStream
 
 
@@ -48,6 +48,18 @@ def test_lines_split_across_writes_and_other_messages_go_to_navigation(nav):
         nav._receive(data[offset:offset + 5])
     assert nav.speech.cancelled == [7]
     assert nav.navigation == [{"t": "nav", "status": "ok", "now": "Turn left onto Broadway"}]
+
+
+def test_serial_log_shows_app_route_number_and_legacy_route_details(nav, capsys):
+    nav.on_navigation = _print_received
+    nav._receive(b'{"t":"dest","name":"Library","status":"ok"}\n')
+    nav._receive(b'{"t":"nav","status":"ok","route":1,"now":"Turn ')
+    nav._receive(b'left"}\n')
+    nav._receive(b'{"status":"ok","route":{"distance_m":120,"steps":[]}}\n')
+    output = capsys.readouterr().out
+    assert "Library" in output and "Turn left" in output
+    assert "步行总距离 120 米" in output
+    assert "字段无效" not in output
 
 
 def test_speech_commands_without_a_connection_are_ignored(nav):

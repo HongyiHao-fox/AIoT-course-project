@@ -1,4 +1,6 @@
+import os
 import struct
+import sys
 import time
 from machine import I2S, Pin
 
@@ -11,13 +13,42 @@ DOUT_PIN = 47
 I2S_BUFFER_SIZE = 4096
 READ_SIZE = 2048
 
+# 这版 CAMERA 固件重新打开 I2S1 时，TX 的字节序和位序会变化。
+_LEGACY_S3_CAMERA = (sys.platform == "esp32" and os.uname().machine == "CAMERA with ESP32S3"
+                     and os.uname().release == "1.21.0")
+_S3_I2S1_TX_CONF = 0x6002D024
+_TX_BIG_ENDIAN = 1 << 7
+_TX_UPDATE = 1 << 8
+_TX_LSB_FIRST = 1 << 18
+
+
+def _set_s3_pcm_order():
+    from machine import mem32
+
+    conf = mem32[_S3_I2S1_TX_CONF]
+    wrong_order = _TX_BIG_ENDIAN | _TX_LSB_FIRST
+    if conf & wrong_order:
+        # 内存里是小端 PCM，I2S 线上先发最高位。更新后等待 TX 时钟域确认。
+        mem32[_S3_I2S1_TX_CONF] = (conf & ~wrong_order) | _TX_UPDATE
+        started = time.ticks_ms()
+        while mem32[_S3_I2S1_TX_CONF] & _TX_UPDATE:
+            if time.ticks_diff(time.ticks_ms(), started) >= 20:
+                raise OSError("I2S1 TX 格式更新超时")
+
 
 def _open_output(rate, channels):
-    return I2S(
+    output = I2S(
         I2S_ID, sck=Pin(BCLK_PIN), ws=Pin(WS_PIN), sd=Pin(DOUT_PIN),
         mode=I2S.TX, bits=16, format=I2S.MONO if channels == 1 else I2S.STEREO,
         rate=rate, ibuf=I2S_BUFFER_SIZE,
     )
+    if _LEGACY_S3_CAMERA and I2S_ID == 1:
+        try:
+            _set_s3_pcm_order()
+        except BaseException:
+            output.deinit()
+            raise
+    return output
 
 
 def _drain_ms(rate, channels):

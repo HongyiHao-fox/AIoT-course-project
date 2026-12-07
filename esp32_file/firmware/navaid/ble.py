@@ -30,8 +30,8 @@ DISCONNECT_TIMEOUT_MS = 1000
 
 
 def _print_received(message):
-    if isinstance(message, dict) and ("route" in message or
-                                      ("status" in message and "t" not in message)):
+    # App 的 nav.route 是路线编号。只有旧版完整导航结果含路线字典。
+    if isinstance(message, dict) and "t" not in message and ("route" in message or "status" in message):
         try:
             print_navigation(message)
         except (AttributeError, KeyError, TypeError) as error:
@@ -178,6 +178,7 @@ class NavAidBLE:
         speech = self.speech
         if kind == "hello":
             version = message.get("v")
+            print("收到 BLE 握手，App 协议版本", version)
             if speech is not None:
                 speech.version = version if isinstance(version, int) else 1
             self.hello_pending = True
