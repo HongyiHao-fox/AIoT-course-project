@@ -29,16 +29,16 @@ private struct HomeView: View {
             VStack(spacing: 16) {
                 NavigationLink(value: Bridge.Mode.real) {
                     ModeCard(
-                        title: "真实模式",
-                        detail: "真正出门导航时用。只用真的 ESP32 和 iPhone 的真实 GPS，不能模拟。",
+                        title: "Real Mode",
+                        detail: "For actual navigation outdoors. Uses only the real ESP32 and the iPhone's real GPS; no simulation.",
                         systemImage: "figure.walk",
                         tint: .green
                     )
                 }
                 NavigationLink(value: Bridge.Mode.test) {
                     ModeCard(
-                        title: "测试模式",
-                        detail: "开发和调试用。可以手动输入目的地、试听路线语音、用 iPhone 摄像头识别、使用 Xcode 的模拟位置，查看详细记录。",
+                        title: "Test Mode",
+                        detail: "For development and debugging. Enter a destination manually, preview route speech, detect obstacles with the iPhone camera, use Xcode's simulated location, and view detailed logs.",
                         systemImage: "wrench.and.screwdriver",
                         tint: .orange
                     )

@@ -57,9 +57,9 @@ python server/app.py
 3. In the app, open Settings (top right) and enter the server address:
    - Simulator: `http://127.0.0.1:8000`
    - Real iPhone: the computer's local network IP, for example `http://10.206.13.1:8000`. The phone and the computer must be on the same Wi-Fi.
-4. The app needs a real ESP32 and a real iPhone. The old ESP32 simulation is kept in `app/legacy/simulation/` and is no longer built into the app. **测试模式** (Test mode) still lets you type a destination by hand.
+4. The app needs a real ESP32 and a real iPhone. The old ESP32 simulation is kept in `app/legacy/simulation/` and is no longer built into the app. **Test Mode** still lets you type a destination by hand.
 
-An ESP32 can only connect to one phone at a time. To hand it to a teammate, tap **断开（让给队友用）** (disconnect, let a teammate use it) in the app.
+An ESP32 can only connect to one phone at a time. To hand it to a teammate, tap **Disconnect (let a teammate use it)** in the app.
 
 ## Tests
 

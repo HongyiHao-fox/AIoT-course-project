@@ -96,7 +96,7 @@ func speechTests(traces: URL?) {
     let personID = late.link.clipsStarted.first { $0.text == "Pedestrian ahead." }?.id ?? 0
     check(!late.link.fullySent(personID), "合成用了 1 秒，32.6 秒时还在发：最后一包没发")
     check(late.link.commands.contains { $0["id"] as? Int == Int(personID) && $0["sent"] != nil }, "告诉 ESP32 在哪里截断")
-    check(late.logs.contains { $0.contains("停发过期语音：Pedestrian ahead.") }, "日志里记下停发")
+    check(late.logs.contains { $0.contains("Stopped sending expired speech: Pedestrian ahead.") }, "日志里记下停发")
     late.link.writeTrace("late_visual", expect: [
         "heard": ["Route to Butler Library: 300 meters, about 4 minutes.", "Head north on Broadway."],
         "never": ["Pedestrian ahead."],
@@ -185,7 +185,7 @@ func speechTests(traces: URL?) {
     _ = stale.center.handle(["t": "dest", "status": "ok", "name": "Low Library", "trip": "T2"])
     stale.run(until: 10)
     expectEqual(stale.sentTexts, [], "旧行程的概况还在合成时就换了目的地：一句也不发")
-    check(stale.logs.contains { $0.contains("丢弃过期语音") }, "日志里记下丢弃")
+    check(stale.logs.contains { $0.contains("Dropped expired speech") }, "日志里记下丢弃")
 
     section("兼容旧固件（没有回 hello v2）：不中途停发、不发取消，新语音照常发")
     let old = VoiceRig(phone: false)

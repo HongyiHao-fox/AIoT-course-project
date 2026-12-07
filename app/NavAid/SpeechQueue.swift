@@ -100,10 +100,10 @@ final class PhoneVoice {
     }
 
     func refresh() {
-        for item in queue.prune(keeping: isValid) { log("丢弃过期语音（iPhone）：\(item.text)") }
+        for item in queue.prune(keeping: isValid) { log("Dropped expired speech (iPhone): \(item.text)") }
         if let current = speaking, !isInScope(current) {
             speaking = nil
-            log("停止过期语音（iPhone）：\(current.text)")
+            log("Stopped expired speech (iPhone): \(current.text)")
             stop()
         }
         next()
@@ -196,13 +196,13 @@ final class DeviceVoice {
     func refresh() {
         dropStale()
         if let current = sending, !isValid(current.item), stop(current) {
-            log("停发过期语音：\(current.item.text)")
+            log("Stopped sending expired speech: \(current.item.text)")
         }
         let stale = onBoard.filter { !isInScope($0.item) }
         if !stale.isEmpty {
             onBoard.removeAll { entry in stale.contains { $0.id == entry.id } }
             link?.sendSpeechCommand(["t": "speech_cancel", "ids": stale.map { Int($0.id) }], holdAudio: false)
-            for entry in stale { log("取消 ESP32 上的过期语音：\(entry.item.text)") }
+            for entry in stale { log("Cancelled expired speech on the ESP32: \(entry.item.text)") }
         }
         pump()
     }
@@ -211,7 +211,7 @@ final class DeviceVoice {
     func mayFinish(_ id: UInt16) -> Bool {
         guard let current = sending, current.id == id, !isValid(current.item) else { return true }
         guard stop(current) else { return true }  // 旧固件不能截断，只好发完
-        log("停发过期语音：\(current.item.text)")
+        log("Stopped sending expired speech: \(current.item.text)")
         pump()
         return false
     }
@@ -265,12 +265,12 @@ final class DeviceVoice {
         guard token == renderToken, rendering != nil else { return }
         rendering = nil
         guard let pcm else {
-            log("语音合成失败：\(item.text)")
+            log("Speech synthesis failed: \(item.text)")
             pump()
             return
         }
         guard isValid(item) else {
-            log("丢弃过期语音：\(item.text)")
+            log("Dropped expired speech: \(item.text)")
             pump()
             return
         }
@@ -317,7 +317,7 @@ final class DeviceVoice {
 
     private func dropStale() {
         for item in queue.prune(keeping: isValid) {
-            log("丢弃过期语音：\(item.text)")
+            log("Dropped expired speech: \(item.text)")
         }
     }
 }
@@ -427,7 +427,7 @@ final class SpeechCenter {
             serial: serial, text: text, kind: kind, scope: scope,
             expires: expires ?? defaultExpiry(scope)
         )
-        log("播报：\(text)")
+        log("Announcing: \(text)")
         if phoneEnabled() { phone.enqueue(item) }
         device.enqueue(item)
     }

@@ -126,7 +126,7 @@ final class LocalNavigator {
 
     // 返回 nil：等 Google 的时候行程被结束或换掉了
     private func update(_ origin: LatLng) async throws -> NavResult? {
-        guard var trip else { throw MapsError(message: "还没有目的地") }
+        guard var trip else { throw MapsError(message: "No destination yet") }
         if trip.arrived { return NavResult(trip: trip, status: "arrived", origin: origin, progress: nil) }
         let maps = makeMaps()
         // 第一次收到 GPS 时才搜索地点，用 GPS 位置做搜索范围

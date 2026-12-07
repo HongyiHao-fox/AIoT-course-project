@@ -73,7 +73,7 @@ struct GoogleMapsClient: MapsService {
     }
 
     private func post(_ url: URL, fieldMask: String, body: [String: Any]) async throws -> Data {
-        guard !apiKey.isEmpty else { throw MapsError(message: "还没填 Google API 密钥（设置里填写）") }
+        guard !apiKey.isEmpty else { throw MapsError(message: "Google API key not set (enter it in Settings)") }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -88,8 +88,8 @@ struct GoogleMapsClient: MapsService {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            let reason = (json?["error"] as? [String: Any])?["message"] as? String ?? "未知错误"
-            throw MapsError(message: "Google 返回 \(code)：\(reason)")
+            let reason = (json?["error"] as? [String: Any])?["message"] as? String ?? "Unknown error"
+            throw MapsError(message: "Google returned \(code): \(reason)")
         }
         return data
     }

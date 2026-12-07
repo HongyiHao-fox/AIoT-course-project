@@ -49,7 +49,7 @@ The app only uses these messages when its 位置来源 (location source) setting
 
 ### Recording a destination (TX + AUDIO)
 
-When the user presses the button on the ESP32, or 说目的地 in the app, and says where to go:
+When the user presses the button on the ESP32, or **Say Destination** in the app, and says where to go:
 
 1. TX: `{"t":"audio_start","rate":16000,"bits":16,"ch":1,"bytes":146090}`
 2. AUDIO: the raw recording, in pieces of up to 180 bytes, about 10 ms apart.
@@ -77,7 +77,7 @@ The ESP32 starts streaming as soon as the iPhone connects; no start command is n
 - Each frame is **160 × 120 RGB565, 38,400 bytes**, split over many notifications.
 - Every notification starts with a **6-byte header**, three little-endian `UInt16`s: `frame_id` (wraps after 65535), `offset` of this piece inside the frame, `total` (always 38400). The rest is pixel data. Example first packet: `01 00 00 00 00 96`; the next one `01 00 AE 00 00 96` (174 bytes of pixels per 180-byte notification).
 - The app starts a frame at `offset == 0` and only accepts the same `frame_id` at exactly the expected offset. A missing, repeated or out-of-order piece drops the half frame; the app waits for the next `offset == 0`.
-- Pixel bytes keep the camera driver's order. The app assumes **high byte first**; if colours are swapped on a real board, turn on 设置 > 交换颜色字节 (swap colour bytes).
+- Pixel bytes keep the camera driver's order. The app assumes **high byte first**; if colours are swapped on a real board, turn on Settings > Swap color bytes (swap colour bytes).
 - While the button recording is being sent, the ESP32 pauses video and resumes with a new frame afterwards.
 - If the iPhone is still running YOLO on the previous frame, it skips the new one.
 
@@ -108,7 +108,7 @@ Only sent after the app has said `{"t":"hello","v":2}` (see [Speech priority and
 | `{"t":"nav","status":"ok","trip":"L1","route":1,"step":0,"now":"Head northwest on Broadway","in_m":29,"left_m":242,"maneuver":"TURN_LEFT","next":"Turn left onto W 114th St","next_note":"Take the stairs"}` | The next instruction |
 | `{"t":"nav","status":"ended","trip":"L1"}` | The user ended navigation in the app (结束导航) |
 | `{"t":"hello","v":2}` | Sent once after every connection: the app speaks speech protocol v2 |
-| `{"t":"record"}` | Start a destination recording, like pressing the button (app button 说目的地). Answered with `record` start / busy, see [Recording a destination](#recording-a-destination-tx--audio) |
+| `{"t":"record"}` | Start a destination recording, like pressing the button (app button Say Destination). Answered with `record` start / busy, see [Recording a destination](#recording-a-destination-tx--audio) |
 | `{"t":"speech_cancel","ids":[3,16388]}` | Don't play these clips (already fully sent); stop them if one is playing |
 | `{"t":"speech_cancel","id":16389,"sent":5642}` | The app stopped sending clip `id` after `sent` bytes (header included). The next SPEAKER byte after that belongs to the next clip |
 | `{"t":"error","msg":"cloud"}` | The iPhone could not reach the cloud. It can repeat every few seconds, so don't beep for every one. |

@@ -39,16 +39,16 @@ def get_api_key():
 def parse_latlng(lat, lng):
     """检查 GPS 坐标，返回 (lat, lng)；不合法时抛出 ValueError。"""
     if lat is None or lng is None:
-        raise ValueError("缺少 GPS 坐标")
+        raise ValueError("Missing GPS coordinates")
     try:
         lat, lng = float(lat), float(lng)
     except ValueError:
-        raise ValueError("lat 和 lng 必须是数字") from None
+        raise ValueError("lat and lng must be numbers") from None
     if not (-90 <= lat <= 90 and -180 <= lng <= 180):
-        raise ValueError("GPS 坐标超出范围")
+        raise ValueError("GPS coordinates out of range")
     if lat == 0 and lng == 0:
         # 很多 GPS 库在还没有定位时返回 0,0
-        raise ValueError("GPS 还没有定位（收到 0,0）")
+        raise ValueError("GPS has no fix yet (received 0,0)")
     return lat, lng
 
 

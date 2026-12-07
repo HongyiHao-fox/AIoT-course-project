@@ -105,7 +105,7 @@ class CloudState:
         """设置新目的地；如果已经有 GPS，马上算路线。"""
         query = extract_destination(asr.get("text", ""))
         if not query:
-            raise ValueError("没有识别出目的地，请再说一次")
+            raise ValueError("Couldn't recognize a destination. Please say it again")
         with self._lock:
             self.navigator = Navigator(
                 asr,
@@ -175,7 +175,7 @@ def call_google(func, *args):
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except requests.RequestException as exc:
         print(f"[cloud] Google API 请求失败：{exc}")
-        raise HTTPException(status_code=502, detail=f"Google API 请求失败：{exc}") from None
+        raise HTTPException(status_code=502, detail=f"Google API request failed: {exc}") from None
 
 
 def create_app(state, token=None):
@@ -195,14 +195,14 @@ def create_app(state, token=None):
             status_code=422,
             content={
                 "status": "error",
-                "error": "请求格式不对",
+                "error": "Invalid request format",
                 "detail": jsonable_encoder(exc.errors()),
             },
         )
 
     def check_token(x_device_token: str | None = Header(default=None)):
         if token and not secrets.compare_digest(x_device_token or "", token):
-            raise HTTPException(status_code=401, detail="设备 token 不正确")
+            raise HTTPException(status_code=401, detail="Invalid device token")
 
     auth = [Depends(check_token)]
 
@@ -239,18 +239,18 @@ def create_app(state, token=None):
         """读取请求体里的音频并识别，返回 (asr, timing)。"""
         data = await request.body()
         if not data:
-            raise HTTPException(status_code=400, detail="请求体里没有音频")
+            raise HTTPException(status_code=400, detail="The request body contains no audio")
         if len(data) > MAX_AUDIO_BYTES:
-            raise HTTPException(status_code=413, detail="音频太大（最多 10 MB）")
+            raise HTTPException(status_code=413, detail="Audio too large (10 MB max)")
         try:
             return await run_in_threadpool(state.recognize, data)
         except ImportError:
             raise HTTPException(
-                status_code=503, detail="服务器没有安装 faster-whisper"
+                status_code=503, detail="faster-whisper is not installed on the server"
             ) from None
         except Exception as exc:
             raise HTTPException(
-                status_code=400, detail=f"语音识别失败（音频格式不对？）：{exc}"
+                status_code=400, detail=f"Speech recognition failed (wrong audio format?): {exc}"
             ) from None
 
     @app.post("/api/destination/audio", dependencies=auth)

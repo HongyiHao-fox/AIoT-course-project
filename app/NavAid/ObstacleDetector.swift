@@ -22,7 +22,7 @@ nonisolated struct Obstacle: Identifiable, Sendable {
     }
 
     var positionName: String {
-        ["left": "左", "center": "中", "right": "右"][position] ?? ""
+        ["left": "Left", "center": "Center", "right": "Right"][position] ?? ""
     }
 
     // 框占画面的比例：越大一般越近
@@ -37,10 +37,10 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
     static let minConfidence: Float = 0.35
 
     static let classes: [Int: (label: String, name: String)] = [
-        0: ("person", "行人"), 1: ("bicycle", "自行车"), 2: ("car", "汽车"), 3: ("motorcycle", "摩托车"),
-        5: ("bus", "公交车"), 7: ("truck", "卡车"), 9: ("traffic light", "红绿灯"), 10: ("fire hydrant", "消防栓"),
-        11: ("stop sign", "停车标志"), 12: ("parking meter", "停车计费器"), 13: ("bench", "长椅"), 16: ("dog", "狗"),
-        25: ("umbrella", "雨伞"), 28: ("suitcase", "行李箱"), 56: ("chair", "椅子"), 58: ("potted plant", "盆栽"),
+        0: ("person", "Pedestrian"), 1: ("bicycle", "Bicycle"), 2: ("car", "Car"), 3: ("motorcycle", "Motorcycle"),
+        5: ("bus", "Bus"), 7: ("truck", "Truck"), 9: ("traffic light", "Traffic light"), 10: ("fire hydrant", "Fire hydrant"),
+        11: ("stop sign", "Stop sign"), 12: ("parking meter", "Parking meter"), 13: ("bench", "Bench"), 16: ("dog", "Dog"),
+        25: ("umbrella", "Umbrella"), 28: ("suitcase", "Suitcase"), 56: ("chair", "Chair"), 58: ("potted plant", "Potted plant"),
     ]
 
     struct Detection: Sendable {
@@ -54,8 +54,8 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .missingModel: "App 里没有 YOLO 模型：先运行 python app/export_yolo.py，再重新编译"
-            case .badOutput: "YOLO 输出格式不对"
+            case .missingModel: "The YOLO model isn't in the app: run python app/export_yolo.py first, then rebuild"
+            case .badOutput: "Unexpected YOLO output format"
             }
         }
     }

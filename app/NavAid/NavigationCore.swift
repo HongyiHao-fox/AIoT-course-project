@@ -61,11 +61,11 @@ enum FixCheck: Equatable {
 
     var reason: String {
         switch self {
-        case .ok: "可用"
-        case .invalid: "坐标无效"
-        case .simulated: "是模拟位置"
-        case .stale: "定位太旧"
-        case .inaccurate: "精度不够"
+        case .ok: "usable"
+        case .invalid: "invalid coordinates"
+        case .simulated: "simulated location"
+        case .stale: "location too old"
+        case .inaccurate: "not accurate enough"
         }
     }
 }

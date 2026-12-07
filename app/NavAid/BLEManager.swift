@@ -8,12 +8,12 @@ struct NearbyDevice: Identifiable {
     var rssi: Int
 
     var signal: String {
-        rssi > -60 ? "强" : (rssi > -75 ? "中" : "弱")
+        rssi > -60 ? "Strong" : (rssi > -75 ? "Medium" : "Weak")
     }
 }
 
 final class BLEManager: NSObject, ObservableObject {
-    @Published private(set) var status = "正在启动蓝牙…"
+    @Published private(set) var status = "Starting Bluetooth…"
     @Published private(set) var isReady = false
     @Published private(set) var nearby: [NearbyDevice] = []
     // 这台 iPhone 选定的 ESP32：只自动连接它，不会连到队友的板子上
@@ -123,7 +123,7 @@ final class BLEManager: NSObject, ObservableObject {
         if !browsing {
             central.stopScan()
         }
-        status = "已断开，ESP32 可以给队友用了"
+        status = "Disconnected. The ESP32 is free for a teammate to use"
     }
 
     func resume() {
@@ -190,9 +190,9 @@ final class BLEManager: NSObject, ObservableObject {
                 ?? central.retrievePeripherals(withIdentifiers: [chosenID]).first {
                 connect(known)
             }
-            status = "正在找 \(chosenName ?? NavAidBLE.deviceName)…（如果队友的手机连着它，要等对方点「断开」）"
+            status = "Looking for \(chosenName ?? NavAidBLE.deviceName)… (if a teammate's phone is connected to it, wait for them to tap Disconnect)"
         } else {
-            status = "正在搜索 ESP32…"
+            status = "Searching for ESP32…"
         }
         // 同时扫描：找不到原来的编号时，还能按名字认出板子
         scan()
@@ -220,7 +220,7 @@ final class BLEManager: NSObject, ObservableObject {
     private func connect(_ target: CBPeripheral) {
         peripheral = target
         target.delegate = self
-        status = "正在连接 \(chosenName ?? target.name ?? NavAidBLE.deviceName)…"
+        status = "Connecting to \(chosenName ?? target.name ?? NavAidBLE.deviceName)…"
         central.connect(target, options: nil)
     }
 
@@ -260,13 +260,13 @@ extension BLEManager: CBCentralManagerDelegate {
             }
         case .poweredOff:
             setReady(false)
-            status = "蓝牙已关闭，请在设置里打开"
+            status = "Bluetooth is off. Turn it on in Settings"
         case .unauthorized:
-            status = "没有蓝牙权限：设置 > 隐私与安全性 > 蓝牙"
+            status = "Bluetooth permission denied: Settings > Privacy & Security > Bluetooth"
         case .unsupported:
-            status = "这台设备不支持蓝牙（模拟器不支持）"
+            status = "This device doesn't support Bluetooth (the simulator doesn't either)"
         default:
-            status = "蓝牙状态未知"
+            status = "Bluetooth state unknown"
         }
     }
 
@@ -312,13 +312,13 @@ extension BLEManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        status = "已连接，正在准备…"
+        status = "Connected, getting ready…"
         peripheral.discoverServices([serviceID])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         guard self.peripheral?.identifier == peripheral.identifier else { return }
-        status = "连接失败，重新搜索…"
+        status = "Connection failed, searching again…"
         self.peripheral = nil
         startScan()
     }
@@ -334,7 +334,7 @@ extension BLEManager: CBCentralManagerDelegate {
         // 没有错误是我们自己取消的（例如重试时取消还没连上的连接），不记
         if let error { onDisconnect?(Self.disconnectReason(error)) }
         lostSince = lostSince ?? Date()
-        status = "连接断开，等待 \(chosenName ?? NavAidBLE.deviceName) 回来…"
+        status = "Connection lost, waiting for \(chosenName ?? NavAidBLE.deviceName) to come back…"
         // 不设超时的连接请求：设备回到范围内时 iOS 会自动连上（App 在后台也可以）
         central.connect(peripheral, options: nil)
         scan()
@@ -345,11 +345,11 @@ extension BLEManager: CBCentralManagerDelegate {
         let code = (error as NSError).code
         switch (error as? CBError)?.code {
         case .connectionTimeout?:
-            return "ESP32 突然没信号，多半是板子重启、掉电或卡住（CBError \(code)）"
+            return "The ESP32 suddenly lost signal, most likely because the board restarted, lost power or froze (CBError \(code))"
         case .peripheralDisconnected?:
-            return "ESP32 主动断开，多半是固件程序出错退出（CBError \(code)）"
+            return "The ESP32 disconnected itself, most likely because the firmware crashed and exited (CBError \(code))"
         default:
-            return "\(error.localizedDescription)（错误码 \(code)）"
+            return "\(error.localizedDescription) (error code \(code))"
         }
     }
 }
@@ -357,7 +357,7 @@ extension BLEManager: CBCentralManagerDelegate {
 extension BLEManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let service = peripheral.services?.first(where: { $0.uuid == serviceID }) else {
-            status = "设备上没有导航服务，请检查 ESP32 固件"
+            status = "The device has no navigation service. Check the ESP32 firmware"
             return
         }
         peripheral.discoverCharacteristics([txID, audioID, videoID, rxID, speakerID], for: service)
@@ -381,10 +381,10 @@ extension BLEManager: CBPeripheralDelegate {
             }
         }
         if rx == nil {
-            status = "ESP32 缺少接收特征，请检查固件"
+            status = "The ESP32 is missing the receive characteristic. Check the firmware"
             return
         }
-        status = "已连接 \(chosenName ?? peripheral.name ?? NavAidBLE.deviceName)"
+        status = "Connected to \(chosenName ?? peripheral.name ?? NavAidBLE.deviceName)"
         hasSpeaker = speaker != nil
         setReady(true)
     }

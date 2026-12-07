@@ -9,7 +9,7 @@ final class LocationProvider: NSObject, ObservableObject {
     static let isSimulator = false
     #endif
 
-    @Published private(set) var status = "未开始"
+    @Published private(set) var status = "Not started"
 
     /// 收到一个可以用的新位置
     var onLocation: ((CLLocation) -> Void)?
@@ -19,7 +19,7 @@ final class LocationProvider: NSObject, ObservableObject {
         didSet {
             guard wanted, oldValue != allowSimulated else { return }
             if Self.isSimulator {
-                status = allowSimulated ? "等待模拟器位置（Features > Location）…" : Self.realModeOnSimulator
+                status = allowSimulated ? "Waiting for simulator location (Features > Location)…" : Self.realModeOnSimulator
             }
             // 重新开始定位，马上拿一个新位置（位置不动时系统不会自己再发）
             manager.stopUpdatingLocation()
@@ -27,7 +27,7 @@ final class LocationProvider: NSObject, ObservableObject {
         }
     }
 
-    private static let realModeOnSimulator = "真实模式：模拟器没有真实 GPS，请在 iPhone 上使用"
+    private static let realModeOnSimulator = "Real Mode: the simulator has no real GPS. Use an iPhone"
 
     /// 这个位置是不是模拟出来的
     static func isSimulated(_ location: CLLocation) -> Bool {
@@ -51,10 +51,10 @@ final class LocationProvider: NSObject, ObservableObject {
         wanted = true
         switch manager.authorizationStatus {
         case .notDetermined:
-            status = "等待定位权限…"
+            status = "Waiting for location permission…"
             manager.requestWhenInUseAuthorization()
         case .denied, .restricted:
-            status = "没有定位权限：设置 > 隐私与安全性 > 定位服务"
+            status = "Location permission denied: Settings > Privacy & Security > Location Services"
         default:
             begin()
         }
@@ -63,7 +63,7 @@ final class LocationProvider: NSObject, ObservableObject {
     func stop() {
         wanted = false
         manager.stopUpdatingLocation()
-        status = "已停止（使用 ESP32 的 GPS）"
+        status = "Stopped (using the ESP32's GPS)"
     }
 
     private func begin() {
@@ -72,9 +72,9 @@ final class LocationProvider: NSObject, ObservableObject {
         manager.showsBackgroundLocationIndicator = true
         manager.startUpdatingLocation()
         if Self.isSimulator {
-            status = allowSimulated ? "等待模拟器位置（Features > Location）…" : Self.realModeOnSimulator
+            status = allowSimulated ? "Waiting for simulator location (Features > Location)…" : Self.realModeOnSimulator
         } else {
-            status = "正在定位…"
+            status = "Locating…"
         }
         askForPreciseLocationIfNeeded()
     }
@@ -94,7 +94,7 @@ extension LocationProvider: CLLocationManagerDelegate {
         case .authorizedWhenInUse, .authorizedAlways:
             begin()
         case .denied, .restricted:
-            status = "没有定位权限：设置 > 隐私与安全性 > 定位服务"
+            status = "Location permission denied: Settings > Privacy & Security > Location Services"
         default:
             break
         }
@@ -105,7 +105,7 @@ extension LocationProvider: CLLocationManagerDelegate {
         let accuracy = location.horizontalAccuracy
 
         if manager.accuracyAuthorization == .reducedAccuracy {
-            status = "“精确位置”已关闭：设置 > 隐私与安全性 > 定位服务 > NavAid > 精确位置"
+            status = "Precise Location is off: Settings > Privacy & Security > Location Services > NavAid > Precise Location"
             return
         }
         let simulated = Self.isSimulated(location)
@@ -121,15 +121,15 @@ extension LocationProvider: CLLocationManagerDelegate {
         case .simulated:
             status = Self.isSimulator
                 ? Self.realModeOnSimulator
-                : "位置是 Xcode 模拟的，真实模式不用。Xcode 底部定位按钮选 Don't Simulate Location"
+                : "The location is simulated by Xcode, which Real Mode doesn't accept. In Xcode's bottom location button, choose Don't Simulate Location"
             return
         case .inaccurate:
-            status = String(format: "GPS 信号弱（±%.0f 米），等待更准的位置…", accuracy)
+            status = String(format: "Weak GPS signal (±%.0f m), waiting for a more accurate location…", accuracy)
             return
         }
 
-        let source = Self.isSimulator ? "模拟器位置" : (simulated ? "Xcode 模拟位置" : "GPS")
-        status = String(format: "%@ ±%.0f 米", source, accuracy)
+        let source = Self.isSimulator ? "Simulator location" : (simulated ? "Xcode simulated location" : "GPS")
+        status = String(format: "%@ ±%.0f m", source, accuracy)
         onLocation?(location)
     }
 
@@ -137,10 +137,10 @@ extension LocationProvider: CLLocationManagerDelegate {
         if (error as? CLError)?.code == .locationUnknown {
             // 暂时没有位置，系统会继续尝试，不算失败
             status = Self.isSimulator
-                ? "还没有位置（模拟器：Features > Location 设置位置）"
-                : "还没有 GPS 信号，请到室外或窗边"
+                ? "No location yet (simulator: set one in Features > Location)"
+                : "No GPS signal yet. Go outdoors or next to a window"
         } else {
-            status = "定位失败：\(error.localizedDescription)"
+            status = "Location failed: \(error.localizedDescription)"
         }
     }
 }

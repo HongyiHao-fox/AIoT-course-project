@@ -263,7 +263,7 @@ final class VoiceRig {
         center.phoneEnabled = { phone }
         center.log = { [unowned self] line in
             self.logs.append(String(format: "%7.2f  %@", self.sim.now, line))
-            if line.hasPrefix("播报：") { spokenTexts.append(String(line.dropFirst(3))) }
+            if line.hasPrefix("Announcing: ") { spokenTexts.append(String(line.dropFirst("Announcing: ".count))) }
         }
         center.device.link = link
         link.onClipSent = { [unowned self] id in self.center.device.clipSent(id) }

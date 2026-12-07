@@ -11,9 +11,9 @@ enum TranscribeError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notAllowed: "没有语音识别权限：请到 iPhone 的「设置 → NavAid」打开「语音识别」"
-        case .unavailable: "这台 iPhone 现在不能识别英文（en-US）"
-        case .timedOut: "识别超时"
+        case .notAllowed: "Speech recognition permission denied. Open iPhone Settings → NavAid and turn on Speech Recognition."
+        case .unavailable: "This iPhone can't recognize English (en-US) right now"
+        case .timedOut: "Speech recognition timed out"
         }
     }
 }

@@ -18,7 +18,7 @@ ESP32 ──蓝牙──▶ iPhone App ──HTTP──▶ 云端网站
 
 | 文件夹 | 内容 |
 |---|---|
-| `app/` | iPhone App（SwiftUI，iOS 17）。有「真实模式」和「测试模式」 |
+| `app/` | iPhone App（SwiftUI，iOS 17）。有 Real Mode（真实模式）和 Test Mode（测试模式） |
 | `server/` | 云端网站（FastAPI） |
 | `voice_recognized/` | 语音识别（faster-whisper）、Google 地点搜索和路线、导航进度 |
 | `esp32_file/` | ESP32 程序（MicroPython），说明见 `esp32_file/README.md` |
@@ -45,7 +45,7 @@ python server/app.py
 - 默认端口 8000。浏览器打开 http://127.0.0.1:8000/docs 可以直接测试每个接口。
 - 不用录音，直接给目的地：`python server/app.py --text "Butler Library"`
 - 改成英文指令：`--language en-US`
-- 设置设备密码：先 `export NAV_DEVICE_TOKEN=...`，App 的设置里填同一个密码。
+- 设置设备密码：先 `export NAV_DEVICE_TOKEN=...`，App 的 Settings 里填同一个密码。
 
 ## 运行 iPhone App
 
@@ -54,12 +54,12 @@ python server/app.py
    python app/export_yolo.py
    ```
 2. 用 Xcode 打开 `app/NavAid.xcodeproj`，选你的 iPhone，按 ⌘R。
-3. App 右上角「设置」里填服务器地址：
+3. App 右上角「Settings」里填服务器地址：
    - 模拟器：`http://127.0.0.1:8000`
    - 真 iPhone：电脑的局域网 IP，例如 `http://10.206.13.1:8000`（手机和电脑要在同一个 Wi-Fi）
-4. App 需要真的 ESP32 和真的 iPhone。以前的模拟 ESP32 放在 `app/legacy/simulation/`，不再编译进 App。「测试模式」里仍然可以手动输入目的地。
+4. App 需要真的 ESP32 和真的 iPhone。以前的模拟 ESP32 放在 `app/legacy/simulation/`，不再编译进 App。「Test Mode」里仍然可以手动输入目的地。
 
-一块 ESP32 同一时间只能连一台手机。要换人用时，在 App 里点「断开（让给队友用）」。
+一块 ESP32 同一时间只能连一台手机。要换人用时，在 App 里点「Disconnect (let a teammate use it)」。
 
 ## 测试
 
