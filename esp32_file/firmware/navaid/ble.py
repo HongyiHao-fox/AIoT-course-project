@@ -5,8 +5,8 @@ import json
 import struct
 import time
 
-from navigation import print_navigation
-from speaker_stream import SpeakerStream
+from navaid.navigation import print_navigation
+from navaid.speaker_stream import SpeakerStream
 
 SERVICE = "ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4"
 TX = "81E9E9B4-88EE-46F0-BB3F-BB276BBB7939"

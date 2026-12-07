@@ -1,7 +1,7 @@
 """录音上传并在串口打印识别文字及导航结果。"""
 
-from esp32_record_upload import record_and_upload
-from navigation import print_navigation
+from wifi_upload.esp32_record_upload import record_and_upload
+from navaid.navigation import print_navigation
 
 
 def run(server, *, ssid=None, password="", token="", location=None,

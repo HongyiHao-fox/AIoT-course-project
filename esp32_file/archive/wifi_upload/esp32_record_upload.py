@@ -3,9 +3,9 @@
 import json
 import os
 
-from board_network import connect_wifi, open_connection, read_body, read_headers, send_all
-from microphone import record_wav
-from navigation import print_navigation
+from wifi_upload.board_network import connect_wifi, open_connection, read_body, read_headers, send_all
+from drivers.microphone import record_wav
+from navaid.navigation import print_navigation
 
 
 def wav_chunks(wav):

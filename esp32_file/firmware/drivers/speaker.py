@@ -123,7 +123,8 @@ def read_wav_format(wav):
         wav.seek(next_chunk)
 
 
-def play_wav(path=WAV_PATH):
+def wav_playback(path):
+    """逐块播放本地 WAV。每次 yield 后主循环可以继续处理传感器和 BLE。"""
     with open(path, "rb") as wav:
         channels, rate, remaining = read_wav_format(wav)
         print("Playing", path, "at", rate, "Hz,", channels, "channel(s)")
@@ -138,13 +139,24 @@ def play_wav(path=WAV_PATH):
                 if speaker.write(block) != len(block):
                     raise OSError("I2S write was incomplete")
                 remaining -= len(block)
+                if remaining:
+                    yield 0
 
-            # Allow time for the I2S buffer and DMA to transmit the last samples.
-            time.sleep_ms(_drain_ms(rate, channels))
+            deadline = time.ticks_add(time.ticks_ms(), _drain_ms(rate, channels))
+            delay = time.ticks_diff(deadline, time.ticks_ms())
+            while delay > 0:
+                yield delay
+                delay = time.ticks_diff(deadline, time.ticks_ms())
         finally:
             speaker.deinit()
 
     print("Playback complete")
+
+
+def play_wav(path=WAV_PATH):
+    for delay in wav_playback(path):
+        if delay:
+            time.sleep_ms(delay)
 
 
 if __name__ == "__main__":

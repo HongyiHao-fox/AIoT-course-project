@@ -3,7 +3,7 @@
 import os
 import struct
 
-from microphone import RATE, record_wav
+from drivers.microphone import RATE, record_wav
 
 
 def run(path="recording.wav", seconds=5, channel="right"):

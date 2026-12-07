@@ -7,7 +7,7 @@ SECONDS = 5
 
 
 def record_wav(path="recording.wav", seconds=SECONDS, rate=RATE, channel="right",
-               *, i2s_id=0, sck_pin=14, ws_pin=21, data_pin=1):
+               *, i2s_id=0, sck_pin=14, ws_pin=21, data_pin=1, should_stop=None):
     """录制 16 位 PCM WAV，返回文件路径。默认读取立体声 I2S 的右声道。"""
     if channel not in ("left", "right"):
         raise ValueError("channel 必须是 left 或 right")
@@ -36,6 +36,8 @@ def record_wav(path="recording.wav", seconds=SECONDS, rate=RATE, channel="right"
 
             data_bytes = 0
             while remaining:
+                if should_stop is not None and should_stop():
+                    break
                 size = mic.readinto(stereo)
                 if not size or size % 8:
                     raise OSError("未收到完整的 I2S 音频帧")

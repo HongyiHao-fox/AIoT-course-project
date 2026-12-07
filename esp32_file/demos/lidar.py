@@ -1,6 +1,6 @@
 """验证 LD2451 帧解析和实际 UART 数据。"""
 
-import lidar
+from drivers import lidar
 
 
 def verify_parser():
