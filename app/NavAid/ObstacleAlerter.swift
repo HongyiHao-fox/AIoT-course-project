@@ -6,36 +6,36 @@ struct Sighting {
     let box: CGRect
 }
 
-// 导航时根据 YOLO 的多帧结果提醒正前方的行人、自行车、汽车。
-// 每次检测的 Obstacle.id 都是新的，跨帧靠 类别 + 框的重叠（IoU）或中心距离 把同一个目标连起来。
-// 只说看得到的事实（"Bicycle ahead."），不估距离、不判断会不会撞
+// During navigation, use multiple YOLO frames to alert about pedestrians, bicycles, and cars ahead.
+// Detection IDs change each frame; associate objects across frames by class and box overlap (IoU) or center distance.
+// Report only visible facts (for example, "Bicycle ahead."); do not estimate distance or collision risk.
 struct ObstacleAlerter {
     struct Settings {
-        // 最近 confirmFrames 个有效画面里，同一目标至少 centerHits 次在中间，而且这一帧也在中间，才提醒
+        // Alert only if the object is centered in this frame and at least centerHits of the last confirmFrames valid frames.
         var confirmFrames = 3
         var centerHits = 2
-        // 参与确认的画面最多跨多久（秒）。ESP32 视频大约 0.5–1 帧/秒，3 帧跨 2–4 秒
+        // Maximum span of frames used for confirmation; ESP32 video runs at about 0.5–1 fps.
         var confirmSpan: TimeInterval = 5
-        // 提醒过的目标：连续至少 leaveFrames 帧新画面、至少 leaveTime 秒都显示它不在中间（或看不到），才算离开
+        // A previously announced object is considered gone after at least leaveFrames new frames and leaveTime seconds outside center or unseen.
         var leaveFrames = 2
         var leaveTime: TimeInterval = 1.5
-        // 离开要比进入多偏一点：中间是 0.4–0.6，离开要到 0.35 以左或 0.65 以右，在边界抖动不算离开
+        // Use wider exit bounds than entry bounds to avoid treating edge jitter as departure.
         var leaveMargin = 0.05
-        // 同一个目标两次提醒至少隔多久（秒）
+        // Minimum interval between alerts for the same object, in seconds.
         var cooldown: TimeInterval = 10
-        // 同一类别两次提醒至少隔多久（秒）：两辆自行车一起进来只说一次
+        // Minimum interval between alerts for the same class, in seconds; nearby bicycles are announced together.
         var sameLabelGap: TimeInterval = 5
-        // 画面收齐以后过了这么久（秒）才处理完，就不用了
+        // Ignore a frame if processing finishes this long after it was received.
         var freshness: TimeInterval = 1.5
-        // 超过这么久（秒）没有新画面（例如 ESP32 在收或播语音，暂停了视频）：还没确认的候选作废，确认过的保留
+        // After this long without a frame, discard unconfirmed candidates but keep confirmed objects.
         var candidateGap: TimeInterval = 5
-        // 超过这么久（秒）没有新画面：全部重来
+        // Reset all tracking after this long without a frame.
         var sceneGap: TimeInterval = 30
-        // 没提醒过的目标多久没看到就删掉（秒）
+        // Remove an unannounced object after this long without seeing it, in seconds.
         var forget: TimeInterval = 6
-        // 框太小（占画面比例）不算：太远或误检
+        // Ignore boxes smaller than this image-area fraction; they are likely distant or false detections.
         var minArea = 0.01
-        // 跨帧匹配：同一类别，IoU 至少这么大，或者中心距离（画面宽高为 1）不超过这么远
+        // Match across frames when classes agree and IoU is large enough or normalized center distance is small enough.
         var matchIoU = 0.2
         var matchDistance = 0.2
     }
@@ -66,7 +66,7 @@ struct ObstacleAlerter {
         lastLabelAlert = [:]
     }
 
-    // 一帧的检测结果；time 是画面收齐的时间，now 是现在。返回要说的话（最多一句）
+    // Process a frame; time is when it was fully received and now is the current time. Returns at most one alert.
     mutating func update(_ sightings: [Sighting], at time: TimeInterval, now: TimeInterval) -> String? {
         guard now - time <= settings.freshness else { return nil }
         if let lastFrame {
@@ -145,7 +145,7 @@ struct ObstacleAlerter {
         guard let best else { return nil }
         let label = tracks[best].label
         lastLabelAlert[label] = time
-        // 同一帧里同类、也已经确认在中间的目标，算这一句一起提醒过了
+        // Same-class objects confirmed in the center in this frame count as announced together.
         for index in tracks.indices where tracks[index].label == label && !tracks[index].announced {
             let track = tracks[index]
             let recent = track.hits.filter { time - $0.time <= settings.confirmSpan }
@@ -159,7 +159,7 @@ struct ObstacleAlerter {
         return Self.phrases[label]
     }
 
-    // 同类别里按中心距离从近到远配对，一个框只配一个目标（同一帧两辆自行车分得开）
+    // Pair objects of the same class by center distance, using each box at most once.
     private func match(_ targets: [Sighting]) -> [(Int, Int)] {
         var pairs: [(track: Int, target: Int, distance: Double, iou: Double)] = []
         for (trackIndex, track) in tracks.enumerated() {

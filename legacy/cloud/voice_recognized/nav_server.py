@@ -15,11 +15,11 @@ sys.path.insert(0, str(SRC_DIR))
 from route_progress import RouteTracker, decode_polyline  # noqa: E402
 
 SEARCH_RADIUS_M = 2000.0
-# 离路线超过这个距离（米）算偏离；GPS 精度差时会自动放宽（精度的 1.5 倍）
+# Consider the user off-route beyond this distance; relax the threshold to 1.5x when GPS accuracy is poor.
 DEFAULT_OFF_ROUTE_M = 25.0
-# 连续几次偏离才重新规划路线，避免 GPS 跳一下就花钱请求 Google
+# Require consecutive off-route fixes before replanning to avoid unnecessary Google requests from GPS jumps.
 OFF_ROUTE_READINGS = 2
-# 导航文字、地点名称的语言：en-US 英文（App 用英文播报），zh-CN 中文
+# Language for navigation instructions and place names; the app speaks English (en-US).
 DEFAULT_LANGUAGE = "en-US"
 
 PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
@@ -37,23 +37,23 @@ def get_api_key():
 
 
 def parse_latlng(lat, lng):
-    """检查 GPS 坐标，返回 (lat, lng)；不合法时抛出 ValueError。"""
+    """Validate GPS coordinates and return (lat, lng), or raise ValueError if invalid."""
     if lat is None or lng is None:
-        raise ValueError("缺少 GPS 坐标")
+        raise ValueError("Missing GPS coordinates")
     try:
         lat, lng = float(lat), float(lng)
     except ValueError:
-        raise ValueError("lat 和 lng 必须是数字") from None
+        raise ValueError("lat and lng must be numbers") from None
     if not (-90 <= lat <= 90 and -180 <= lng <= 180):
-        raise ValueError("GPS 坐标超出范围")
+        raise ValueError("GPS coordinates out of range")
     if lat == 0 and lng == 0:
-        # 很多 GPS 库在还没有定位时返回 0,0
-        raise ValueError("GPS 还没有定位（收到 0,0）")
+        # Many GPS libraries return 0,0 before a fix is available.
+        raise ValueError("GPS has no fix yet (received 0,0)")
     return lat, lng
 
 
 def haversine_m(a, b):
-    """两个 (lat, lng) 之间的距离，单位米"""
+    """Return the distance in meters between two (lat, lng) coordinates."""
     lat1, lng1 = map(math.radians, a)
     lat2, lng2 = map(math.radians, b)
     h = (
@@ -64,7 +64,7 @@ def haversine_m(a, b):
 
 
 def extract_destination(text):
-    """从用户说的话中去掉常见的导航前缀。"""
+    """Remove common navigation prefixes from recognized speech."""
     original_text = text.strip()
     destination = original_text.rstrip("。？！？，,.!? ")
 
@@ -92,7 +92,7 @@ def extract_destination(text):
 
 
 def search_place(query, origin, api_key, language=DEFAULT_LANGUAGE):
-    """在 origin 附近搜索地点，返回第一个有坐标的结果。"""
+    """Search near origin and return the first place with coordinates."""
     response = requests.post(
         PLACES_URL,
         headers={
@@ -124,7 +124,7 @@ def search_place(query, origin, api_key, language=DEFAULT_LANGUAGE):
 
     for place in response.json().get("places", []):
         location = place.get("location", {})
-        # 没有坐标的地点无法规划路线，跳过
+        # Skip places without coordinates because they cannot be routed to.
         if location.get("latitude") is None or location.get("longitude") is None:
             continue
         return {
@@ -152,7 +152,7 @@ def walk_route(origin, destination, api_key, language=DEFAULT_LANGUAGE):
                     "routes.legs.steps.navigationInstruction",
                     "routes.legs.steps.startLocation",
                     "routes.legs.steps.endLocation",
-                    # 每一步的详细形状，用来判断走到了哪一步、有没有偏离路线
+                    # Preserve each step's geometry to track progress and detect off-route movement.
                     "routes.legs.steps.polyline.encodedPolyline",
                 ]
             ),
@@ -229,7 +229,7 @@ def walk_route(origin, destination, api_key, language=DEFAULT_LANGUAGE):
 
 
 class Navigator:
-    """保存目的地；根据 GPS 跟踪走到了路线的哪一步，只有偏离路线时才重新请求 Google。"""
+    """Store the destination and track route progress from GPS; request a new route only when off-route."""
 
     def __init__(
         self,
@@ -246,20 +246,20 @@ class Navigator:
         self.off_route_m = off_route_m
         self.language = language
         self.timing = dict(timing or {})
-        self._lock = threading.Lock()  # 同时来多个请求时，只调用一次 Google
+        self._lock = threading.Lock()  # Ensure concurrent requests make only one Google call.
         self._searched = False
         self._destination = None
         self._route = None
         self._route_origin = None
         self._tracker = None
         self._off_route_count = 0
-        # 每拿到一条新路线（包括偏航重算）加一，App 按它判断路线换没换
+        # Increment for each new route, including off-route recalculations, so the app can detect route changes.
         self.route_id = 0
 
     def update(self, origin, accuracy_m=None):
-        """用当前 GPS 位置返回结果 JSON（dict）。accuracy_m 是 GPS 精度（米），可以不给。"""
+        """Return result JSON for the current GPS fix; accuracy_m is optional and measured in meters."""
         with self._lock:
-            # 第一次收到 GPS 时才搜索地点，用 GPS 位置做搜索范围；之后不再重复搜索
+            # Search for a place on the first GPS fix using its location bias; do not repeat the search.
             if not self._searched:
                 start_time = time.time()
                 self._destination = search_place(
@@ -271,7 +271,7 @@ class Navigator:
             route_cached = True
             progress = None
             if self._destination:
-                # GPS 精度差时放宽偏离判断，避免信号漂移就重新规划
+                # Relax off-route detection for inaccurate GPS to avoid replanning due to signal drift.
                 threshold = self.off_route_m
                 if accuracy_m:
                     threshold = max(threshold, 1.5 * float(accuracy_m))
@@ -317,9 +317,9 @@ class Navigator:
                 "destination": self._destination,
                 "route": self._route,
                 "route_id": self.route_id,
-                # True 表示这次没有请求 Google 路线（沿用已有路线）
+                # True means no Google route request was made; the existing route was reused.
                 "route_cached": route_cached,
-                # 走到了第几步、离下一个转弯多远、离路线多远（见 route_progress.py）
+                # Current step, distance to the next turn, and distance from route (see route_progress.py).
                 "progress": progress,
                 "timing": dict(self.timing),
             }
@@ -327,7 +327,7 @@ class Navigator:
     def _needs_route(self, origin):
         if self._route is not None:
             return self._off_route_count >= OFF_ROUTE_READINGS
-        # 还没有路线（或上次没找到）：离上次尝试的地方足够远才再试，避免每次 GPS 都请求
+        # If no route exists (or the previous search failed), retry only after moving far enough to avoid a request for every GPS fix.
         return (
             self._route_origin is None
             or haversine_m(origin, self._route_origin) >= self.off_route_m

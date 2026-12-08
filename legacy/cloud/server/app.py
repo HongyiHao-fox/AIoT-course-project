@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import AliasChoices, BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-# 复用 voice_recognized/ 里的地点搜索、路线规划和语音识别代码
+# Reuse place search, route planning, and speech recognition from voice_recognized/.
 VOICE_DIR = Path(__file__).resolve().parents[1] / "voice_recognized"
 sys.path.insert(0, str(VOICE_DIR))
 
@@ -34,17 +34,17 @@ from nav_server import (  # noqa: E402
 from device import dest_message, heard_message, nav_message, with_trip  # noqa: E402
 
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
-# 行程编号的前缀：服务器每次启动不同，App 不会把重启前后的两个行程当成同一个
+# Each server launch uses a distinct trip ID prefix so the app does not confuse trips across restarts.
 BOOT_ID = secrets.token_hex(2)
-# 设置了这个环境变量后，ESP32 每次请求都要带 X-Device-Token 头
+# When this environment variable is set, every ESP32 request must include the X-Device-Token header.
 TOKEN_ENV = "NAV_DEVICE_TOKEN"
 
 
 class Location(BaseModel):
     lat: float
-    # ESP32 用 "lng" 或 "lon" 都可以
+    # Accept either "lng" or "lon" from the ESP32.
     lng: float = Field(validation_alias=AliasChoices("lng", "lon"))
-    # GPS 精度（米），可以不给
+    # GPS accuracy in meters; optional.
     acc: float | None = None
 
 
@@ -53,7 +53,7 @@ class DestinationText(BaseModel):
 
 
 class CloudState:
-    """云端保存的状态：最新 GPS、当前目的地和路线（只支持一台设备）。"""
+    """Cloud state containing the latest GPS fix, current destination, and route (one device only)."""
 
     def __init__(
         self,
@@ -75,16 +75,16 @@ class CloudState:
         self.location = None
         self.location_time = None
         self.last_result = None
-        # ESP32 是否已经收到当前目的地的 dest 消息（目的地要等有 GPS 才能搜索）
+        # Whether the ESP32 has received the current dest message; place search waits for a GPS fix.
         self.dest_announced = False
-        # 当前行程的编号；每设置一个目的地换一个
+        # Current trip ID; changes each time a destination is set.
         self.trip = None
         self.trip_count = 0
-        # 到达以后这个行程就结束了：之后的 GPS 只回这条消息，不再请求 Google
+        # After arrival, return this message for later GPS updates without requesting Google again.
         self.arrived_message = None
 
     def _placeholder(self, status):
-        """还没有目的地或 GPS 时返回的 JSON，字段和 Navigator.update() 的结果一样。"""
+        """Return the same JSON shape as Navigator.update() when destination or GPS is unavailable."""
         nav = self.navigator
         return {
             "status": status,
@@ -102,10 +102,10 @@ class CloudState:
         }
 
     def set_destination(self, asr, timing=None):
-        """设置新目的地；如果已经有 GPS，马上算路线。"""
+        """Set a new destination and calculate a route immediately if GPS is available."""
         query = extract_destination(asr.get("text", ""))
         if not query:
-            raise ValueError("没有识别出目的地，请再说一次")
+            raise ValueError("Couldn't recognize a destination. Please say it again")
         with self._lock:
             self.navigator = Navigator(
                 asr,
@@ -126,7 +126,7 @@ class CloudState:
             return self.last_result
 
     def update_location(self, origin, accuracy=None):
-        """保存上传的 GPS（accuracy 是精度，米）；有目的地时返回路线。"""
+        """Store an uploaded GPS fix; accuracy is optional and measured in meters. Return a route if a destination exists."""
         with self._lock:
             self.location = origin
             self.accuracy = accuracy
@@ -138,7 +138,7 @@ class CloudState:
             return self.last_result
 
     def end(self):
-        """用户结束导航，返回结束的行程编号。"""
+        """End navigation and return the ended trip ID."""
         with self._lock:
             trip = self.trip
             self.navigator = None
@@ -152,7 +152,7 @@ class CloudState:
         return self.last_result or self._placeholder("no_destination")
 
     def recognize(self, audio_bytes):
-        """音频 -> 文字。第一次调用时才加载 faster-whisper。"""
+        """Transcribe audio; load faster-whisper only on the first call."""
         from asr import load_model, transcribe
 
         timing = {}
@@ -168,20 +168,20 @@ class CloudState:
 
 
 def call_google(func, *args):
-    """调用会请求 Google 的函数，把错误变成 HTTP 错误码。"""
+    """Call a function that requests Google and convert errors to HTTP status codes."""
     try:
         return func(*args)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except requests.RequestException as exc:
         print(f"[cloud] Google API 请求失败：{exc}")
-        raise HTTPException(status_code=502, detail=f"Google API 请求失败：{exc}") from None
+        raise HTTPException(status_code=502, detail=f"Google API request failed: {exc}") from None
 
 
 def create_app(state, token=None):
     app = FastAPI(title="导航云端", description="ESP32 上传 GPS，返回步行路线")
 
-    # 所有错误都返回 {"status": "error", "error": "..."}，ESP32 只需要看 status
+    # All errors return {"status": "error", "error": "..."}; the ESP32 only needs to check status.
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request, exc):
         return JSONResponse(
@@ -195,14 +195,14 @@ def create_app(state, token=None):
             status_code=422,
             content={
                 "status": "error",
-                "error": "请求格式不对",
+                "error": "Invalid request format",
                 "detail": jsonable_encoder(exc.errors()),
             },
         )
 
     def check_token(x_device_token: str | None = Header(default=None)):
         if token and not secrets.compare_digest(x_device_token or "", token):
-            raise HTTPException(status_code=401, detail="设备 token 不正确")
+            raise HTTPException(status_code=401, detail="Invalid device token")
 
     auth = [Depends(check_token)]
 
@@ -221,7 +221,7 @@ def create_app(state, token=None):
 
     @app.post("/api/location", dependencies=auth)
     def upload_location(loc: Location):
-        """ESP32 上传 GPS，返回路线 JSON。"""
+        """Accept an ESP32 GPS upload and return route JSON."""
         try:
             origin = parse_latlng(loc.lat, loc.lng)
         except ValueError as exc:
@@ -230,50 +230,50 @@ def create_app(state, token=None):
 
     @app.post("/api/destination", dependencies=auth)
     def set_destination(body: DestinationText):
-        """用文字设置目的地，例如 {"text": "Take me to Butler Library"}。"""
+        """Set a destination from text, for example {"text": "Take me to Butler Library"}."""
         return call_google(
             state.set_destination, {"text": body.text, "source": "text_input"}
         )
 
     async def recognize_body(request):
-        """读取请求体里的音频并识别，返回 (asr, timing)。"""
+        """Read and transcribe audio from the request body; return (asr, timing)."""
         data = await request.body()
         if not data:
-            raise HTTPException(status_code=400, detail="请求体里没有音频")
+            raise HTTPException(status_code=400, detail="The request body contains no audio")
         if len(data) > MAX_AUDIO_BYTES:
-            raise HTTPException(status_code=413, detail="音频太大（最多 10 MB）")
+            raise HTTPException(status_code=413, detail="Audio too large (10 MB max)")
         try:
             return await run_in_threadpool(state.recognize, data)
         except ImportError:
             raise HTTPException(
-                status_code=503, detail="服务器没有安装 faster-whisper"
+                status_code=503, detail="faster-whisper is not installed on the server"
             ) from None
         except Exception as exc:
             raise HTTPException(
-                status_code=400, detail=f"语音识别失败（音频格式不对？）：{exc}"
+                status_code=400, detail=f"Speech recognition failed (wrong audio format?): {exc}"
             ) from None
 
     @app.post("/api/destination/audio", dependencies=auth)
     async def set_destination_audio(request: Request):
-        """用录音设置目的地：请求体直接放音频文件（wav / m4a / mp3 …）。"""
+        """Set a destination from a recording; the request body contains a WAV, M4A, MP3, or other audio file."""
         asr, timing = await recognize_body(request)
         return await run_in_threadpool(call_google, state.set_destination, asr, timing)
 
     @app.get("/api/route", dependencies=auth)
     def latest_route():
-        """返回最近一次的结果，不会请求 Google。"""
+        """Return the latest result without requesting Google."""
         return state.latest()
 
-    # ---------- iPhone 转发 ESP32 的消息（协议见 docs/ble_protocol.md） ----------
+    # ---------- Messages relayed from iPhone to ESP32 (see docs/ble_protocol.md) ----------
 
     def destination_reply(asr, timing=None):
-        """设置目的地，返回要发给 ESP32 的消息：听到什么、目的地、导航指令。"""
+        """Set a destination and return messages for the ESP32: recognized speech, destination, and navigation instructions."""
         try:
             result = call_google(state.set_destination, asr, timing)
         except HTTPException as exc:
             if exc.status_code != 400:
                 raise
-            # 没听出目的地（例如录音里没有说话），让 ESP32 提示用户再说一次
+            # If no destination was recognized (for example, silence), ask the ESP32 to prompt the user again.
             return {"to_device": [heard_message(asr), {"t": "dest", "status": "not_understood"}]}
         state.dest_announced = result["status"] != "waiting_for_gps"
         nav = nav_message(result, state.trip)
@@ -283,7 +283,7 @@ def create_app(state, token=None):
 
     @app.post("/api/device/message", dependencies=auth)
     def device_message(msg: dict[str, Any] = Body(...)):
-        """iPhone 转发 ESP32 的一条 JSON 消息，返回要发回 ESP32 的消息列表。"""
+        """Relay one ESP32 JSON message from the iPhone and return messages to send back to the ESP32."""
         kind = msg.get("t")
         if kind == "gps":
             try:
@@ -297,7 +297,7 @@ def create_app(state, token=None):
             if state.arrived_message is not None:
                 return {"to_device": [state.arrived_message]}
             to_device = []
-            # 目的地是在没有 GPS 时设置的：第一次有结果时告诉 ESP32 找到的地点
+            # If the destination was set before GPS was available, report the found place with the first result.
             if state.navigator is not None and not state.dest_announced:
                 to_device.append(dest_message(result, state.trip))
                 state.dest_announced = True
@@ -307,17 +307,17 @@ def create_app(state, token=None):
             to_device.append(nav)
             return {"to_device": to_device}
         if kind == "nav_end":
-            # App 上点了「结束导航」
+            # The user ended navigation in the app.
             return {"to_device": [with_trip({"t": "nav", "status": "ended"}, state.end())]}
         if kind == "dest_text":
-            # iPhone 上手动输入目的地（没有 ESP32 录音时测试用）
+            # Destination entered manually on iPhone (for testing without an ESP32 recording).
             return destination_reply({"text": str(msg.get("text", "")), "source": "text_input"})
-        # 其他类型（例如 lidar）先收下不处理，以后在这里加
+        # Accept other message types (such as lidar) without processing; add handling here if needed.
         return {"to_device": [], "ignored": kind}
 
     @app.post("/api/device/audio", dependencies=auth)
     async def device_audio(request: Request):
-        """iPhone 转发 ESP32 麦克风录的目的地（WAV），返回要发回 ESP32 的消息列表。"""
+        """Relay an ESP32 microphone WAV recording from the iPhone and return messages to send back to the ESP32."""
         asr, timing = await recognize_body(request)
         return await run_in_threadpool(destination_reply, asr, timing)
 

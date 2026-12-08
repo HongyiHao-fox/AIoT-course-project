@@ -1,1 +1,1 @@
-"""独立 Wi-Fi 录音上传示例。"""
+"""Standalone Wi-Fi recording upload example."""

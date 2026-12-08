@@ -1,1 +1,1 @@
-"""可从 ESP32-S3 REPL 分别运行的硬件示例。"""
+"""Hardware examples that can be run individually from an ESP32-S3 REPL."""

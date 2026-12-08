@@ -8,7 +8,7 @@ struct Place {
 struct RouteStep {
     let maneuver: String
     let instruction: String
-    // Google 指令的第二行起，例如 "走楼梯"
+    // Additional Google instruction lines, such as "Take the stairs."
     let notes: [String]
     let distanceM: Int
     let start: LatLng?
@@ -31,14 +31,14 @@ struct MapsError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-// 移植自 voice_recognized/nav_server.py：Places API (New) 和 Routes API
+// Google Places API (New) and Routes API client.
 struct GoogleMapsClient: MapsService {
     static let placesURL = URL(string: "https://places.googleapis.com/v1/places:searchText")!
     static let routesURL = URL(string: "https://routes.googleapis.com/directions/v2:computeRoutes")!
     static let searchRadiusM = 2000.0
 
     var apiKey: String
-    // 导航文字、地点名称的语言：用户听到的播报是英文，所以请求英文指令（街道、地点的正式名称不变）
+    // Request English directions because spoken navigation is in English; proper street and place names remain unchanged.
     var language = SpeechEngine.language
 
     func searchPlace(_ query: String, near origin: LatLng) async throws -> Place? {
@@ -73,13 +73,13 @@ struct GoogleMapsClient: MapsService {
     }
 
     private func post(_ url: URL, fieldMask: String, body: [String: Any]) async throws -> Data {
-        guard !apiKey.isEmpty else { throw MapsError(message: "还没填 Google API 密钥（设置里填写）") }
+        guard !apiKey.isEmpty else { throw MapsError(message: "Google API key not set (enter it in Settings)") }
         var request = URLRequest(url: url, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
         request.setValue(fieldMask, forHTTPHeaderField: "X-Goog-FieldMask")
-        // 密钥在 Google Cloud 里限制为 iOS App 时，Google 用这个请求头核对 bundle ID
+        // Google checks the bundle ID in this header when the key is restricted to the iOS app.
         if let bundleID = Bundle.main.bundleIdentifier {
             request.setValue(bundleID, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
         }
@@ -88,13 +88,13 @@ struct GoogleMapsClient: MapsService {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            let reason = (json?["error"] as? [String: Any])?["message"] as? String ?? "未知错误"
-            throw MapsError(message: "Google 返回 \(code)：\(reason)")
+            let reason = (json?["error"] as? [String: Any])?["message"] as? String ?? "Unknown error"
+            throw MapsError(message: "Google returned \(code): \(reason)")
         }
         return data
     }
 
-    // 第一个有坐标的地点
+    // Return the first place that has coordinates.
     static func parsePlace(_ data: Data) -> Place? {
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         for place in json?["places"] as? [[String: Any]] ?? [] {

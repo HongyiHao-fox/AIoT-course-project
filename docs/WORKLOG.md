@@ -1,6 +1,6 @@
 # 工作记录（下次从这里接着做）
 
-最后更新：2026-12-06
+最后更新：2026-12-07
 
 ## 现在的系统
 
@@ -10,13 +10,13 @@ ESP32-S3（队友的固件 esp32_file/）
   ▼
 iPhone App（app/NavAid）
   ├─ 视频：160×120 RGB565 → YOLO26s（手机上）→ obstacles 发回 ESP32
-  ├─ 导航：iPhone 直接调用 Google Places + Routes（默认，"本机模式"）
-  │        或者转发给云端 server/app.py（设置里切换，"云端模式"，备用）
+  ├─ 目的地：ESP32 录音 → iPhone 上识别（Apple Speech，en-US）
+  ├─ 导航：iPhone 直接调用 Google Places + Routes，iPhone GPS 跟踪进度
   ├─ 路线语音：iOS 合成英文语音（en-US）→ 8 kHz PCM → SPEAKER 特征发给 ESP32，也可以在 iPhone 上播放
   └─ 视觉提醒：导航中 YOLO 多帧确认 → "Pedestrian / Bicycle / Car ahead."，优先级低于路线语音
 ```
 
-决定（2026-12-04）：不要云端服务器，iPhone 直接调用 Google（方案 B）。密钥填在 App 的设置里，只存在手机上。
+决定（2026-12-04）：不要云端服务器，iPhone 直接调用 Google（方案 B）。密钥填在 App 的设置里，只存在手机上。12-07 云端已经整个移到 `legacy/cloud/`，App 里不再有云端模式。
 
 决定（2026-12-06，取代 12-04 的 zh-CN）：用户听到的播报全部用英文（en-US）：Google 指令、概况、转弯、到达、出错提示、视觉提醒、板端紧急提示音。界面、串口日志和说明可以用中文。街道和目的地保留正式名称。
 
@@ -72,6 +72,31 @@ iPhone App（app/NavAid）
 - 测试：Swift 134 项、固件 35 项全部通过，模拟器编译通过
 - 断开原因日志改成只在 iOS 报错时记：App 连不上时每隔几秒会重试，取消上一次连接不算断开
 
+### 代码检查第 2 步：停掉没用的蓝牙消息（2026-12-07）
+
+- App 不再发 `obstacles`（以前每识别一帧发一次，板子只打印）。PhoneCamera 每秒发一次的也去掉了
+- 固件不再发 `ultrasonic`（以前每 500 ms 一次，App 丢掉），也不再为它暂停视频（`DISTANCE_TX_GUARD_MS`）。超声波照常参与紧急判定 **（12-08 撤回：固件回到 d24f034，见下面「12-08」）**
+- 去掉「ESP32 GPS」：测试模式的位置来源选项、`setLocationSource`、`handleGPS`、`LocationProvider.stop()`。现在只用 iPhone GPS（`LocationProvider` 已经用 FixFilter 过滤）
+- 固件 `navaid/navigation.py` 移到 `esp32_file/archive/navaid/`；`_print_received` 只打印；`NavAidBLE(on_navigation=)` 参数去掉 **（12-08 撤回）**
+- `RouteAnnouncer` 去掉旧云端消息的兼容：没有 `trip` 的 `dest` / `nav`、没有 `step` 的 `nav` 不播（`not_understood`、`no_destination` 照旧）
+- 保留：`heard` / `dest` / `nav` 照样发给板子（串口里看导航进度）
+- 测试：Swift 237 项、固件 35 项全部通过，模拟器编译没有警告；`docs/ble_protocol.md`、`esp32_file/README.md` 已更新
+
+### 固件回到 d24f034，App 重新清理云端（2026-12-08）
+
+- 12-07 的提交 `2bf9a15` 被 `git reset --hard` 丢掉了。固件保持队友的 `d24f034`（fix inmp441），板子不用重新上传
+- 只把 `2bf9a15` 里 App、测试、README、requirements、.gitignore 的部分重新应用；固件和 `esp32_file/` 的改动不要
+- 固件照旧每 500 ms 发一次 `ultrasonic`，App 丢掉；App 不再发 `obstacles`，板子不受影响
+- `d6b00ec` 删掉的 `server/` 从历史里找回，放到 `legacy/cloud/server/`；`voice_recognized/`、`.gcloudignore` 也移到 `legacy/cloud/`
+- `docs/` 用清理后的版本，`legacy/docs/` 是清理前的旧版
+
+### 清理云端（2026-12-07）
+
+- 移到 `legacy/cloud/`：`server/`、`deploy/`、`voice_recognized/`（密钥文件也在里面，仍被 git 忽略）、`Dockerfile`、`.gcloudignore`；`CloudClient.swift` 移到 `app/legacy/`
+- App：去掉云端模式和设置里的服务器地址、设备密码；`cloudStatus` / `checkCloud()` 改名为 `navStatus` / `checkNavigation()`；不再给 ESP32 发 `{"t":"error","msg":"cloud"}`；Info.plist 去掉局域网权限和允许 http
+- 测试：`walk_fixture.py` 不再需要服务器（生成的轨迹和路线跟以前完全一样），去掉了「云端导航」那一段；每个 GPS 都和 Python 的判断对照，所以项数变多。Swift 236 项、固件 36 项全部通过，模拟器编译没有警告
+- `requirements.txt` 只剩 pytest 和导出 YOLO 用的包；README、README_CN、`docs/ble_protocol.md` 按现在的架构重写
+
 ### 模块 2：iPhone 本机识别 ESP32 的录音（2026-12-07）
 
 - `AudioRecognizer.swift`：`Transcriber` 协议和 `AppleTranscriber`（Apple Speech，en-US）。手机支持就离线识别，不支持时用 Apple 的服务器；30 秒超时；录音里没人说话当成没听清
@@ -90,13 +115,14 @@ iPhone App（app/NavAid）
      2. API restrictions → 只勾 Places API (New) 和 Routes API
      3. 设每日配额
    - 设好后再测一次，应该返回 403
-   - 注意：设好以后，Python 服务器用不了这把密钥
-2. **真机试模块 2**：本机模式按「说目的地」，说 "Take me to the Butler Library"
-3. 超声波：App 里显示 `{"t":"ultrasonic"}`，本机模式现在直接忽略
-4. 模块 2 确认能用以后，经你同意，把云端相关的东西移到 `legacy/`：
-   - `server/`、`voice_recognized/`、`Dockerfile`、`.gcloudignore`、`deploy/`
-   - App 里的 `CloudClient.swift` 和云端模式
-5. 下面「代码检查」里列的清理
+2. **真机试模块 2**：按「说目的地」，说 "Take me to the Butler Library"（麦克风现在是 INMP441 左声道）
+3. ~~告诉队友固件这次改了~~（12-08：固件回到 d24f034，这一条不做了；板上的 `navaid/navigation.py` 不要删）
+   - 还没决定：v1 兼容代码（App 兼容旧固件、固件兼容旧 App）。所有板子都刷新固件以后可以删
+4. **代码检查（12-07）第 3 步：合并重复**：
+   - `rader_data/` 和 `esp32_file/host/dual_radar.py` + `firmware/risk/` 内容一样；两边的模型路径都不对（模型只在 `rader_data/model.pth`）
+   - `demos/record_left.py` 复制了 `drivers/microphone.record_wav`
+   - 下面 12-04「代码检查」里的界面和代码重复（两个 Navigation 分区、`DeviceStatusRow`、障碍物列表、`MapsError`、两个 `ObstacleDetector`）
+5. **代码检查（12-07）第 4 步：小清理**：`SpeechQueue.isIdle` 没人用；`ObstacleAlerter.trackCount` 只有测试用；`NavAidBLE(on_navigation=)` 没人传；`_send_record_state` 的 `**fields` 用不到；`esp32_file/README.md` 还写着默认右声道
 6. 告诉队友（固件这次按需求改了）：
    - `navaid/speaker_stream.py`：`cut`、`cancel`、`version`；`navaid/ble.py`：`_dispatch`（hello、speech_cancel）
    - `drivers/speaker.py`：路线 / 视觉两类片段、`interrupt()`、视觉片段最多等 2.5 秒、播放事件
@@ -145,7 +171,7 @@ iPhone App（app/NavAid）
   - `route_progress.py` ↔ NavigationCore.swift
   - `nav_server.py` ↔ GoogleMaps.swift
   - `device.py` ↔ LocalNavigator.swift
-  - 改一边要记得改另一边，直到云端移进 legacy
+  - ~~改一边要记得改另一边，直到云端移进 legacy~~（12-07 已移到 `legacy/cloud/`，只维护 Swift）
 
 ### 过时的注释和名字（换成本机导航以后）
 - 下面这些注释还在说「云端」：
@@ -170,19 +196,18 @@ iPhone App（app/NavAid）
 
 1. ESP32：上传 `firmware/` 和 `/emergency_warning.wav`，Ctrl+D 重启
 2. iPhone：Xcode 装 App，测试模式 →「路线语音」点「朗读」：ESP32 喇叭说 "In 20 meters, turn left."
-3. 本机导航：设置选「iPhone + Google」，测试模式「位置来源」选 iPhone GPS，输入 "Butler Library" 发送，边走边听：概况、当前指令、转弯前 "In 20 meters, …"、转弯后新指令、"You’ve arrived at …"
-4. 本机语音：设置选「iPhone + Google」，按 App 的「说目的地」或 ESP32 录音键，说 "Take me to the Butler Library"，日志「听到：…」，喇叭播英文概况
-5. 云端导航：电脑运行 `python server/app.py`，App 设置里导航方式选「云端服务器」并填地址；真实模式按 ESP32 录音键说 "Take me to the Butler Library"，日志「听到：…」，喇叭播英文概况
-6. YOLO：导航中让自行车从右边进入画面中间，只听到一次 "Bicycle ahead."
-7. 紧急：导航中用手挡住超声波（30 cm 以内），喇叭停下路线语音、播提示音；移开后路线语音从句首重播，不补视觉提醒
+3. 本机导航：设置里填 Google 密钥，测试模式「位置来源」选 iPhone GPS，输入 "Butler Library" 发送，边走边听：概况、当前指令、转弯前 "In 20 meters, …"、转弯后新指令、"You’ve arrived at …"
+4. 语音设目的地：按 App 的「说目的地」或 ESP32 录音键，说 "Take me to the Butler Library"，日志「听到：…」，喇叭播英文概况
+5. YOLO：导航中让自行车从右边进入画面中间，只听到一次 "Bicycle ahead."
+6. 紧急：导航中用手挡住超声波（30 cm 以内），喇叭停下路线语音、播提示音；移开后路线语音从句首重播，不补视觉提醒
 
 ## 下次怎么接着做
 
 - 编译 App：用 Xcode 打开 `app/NavAid.xcodeproj`，选 iPhone，按 ⌘R
   - 需要真的 ESP32 和真的 iPhone（模拟 ESP32 已经移到 `app/legacy/simulation/`）
-- 本机导航要先在 App 设置里选「iPhone + Google」，并填 Google 密钥
+- 导航要先在 App 设置里填 Google 密钥
 - 不用真机的测试：`PYTHON=~/miniconda3/envs/AIoT/bin/python app/Tests/run_tests.sh`
-- 密钥的本地副本在 `voice_recognized/api.txt`（已经在 .gitignore 里）。不要提交，也不要贴到聊天或日志里
+- 密钥的本地副本在 `legacy/cloud/voice_recognized/api.txt`（已经在 .gitignore 里）。不要提交，也不要贴到聊天或日志里
 - 规矩：
   - 一次只做一个模块，做完停下来确认
   - 不删除文件，移到 legacy/

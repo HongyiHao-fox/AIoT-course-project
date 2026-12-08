@@ -1,14 +1,15 @@
 # NavAid Bluetooth protocol (ESP32 ⇄ iPhone)
 
 ```
-ESP32 ──Bluetooth LE──▶ iPhone app ──HTTP──▶ cloud (server/app.py)
-  ▲                        │                      │
-  └──── short replies ◀────┴────── replies ◀──────┘
+ESP32 ──Bluetooth LE──▶ iPhone app ──HTTPS──▶ Google Places + Routes
+  ▲                        │
+  └── replies, speech ◀────┘
 ```
 
-- **ESP32**: a sensor. It sends microphone recordings (and optionally GPS), receives short replies, and does simple things with them (beep, play a sound).
-- **iPhone app** (`app/`): either navigates by itself with Google Maps (本机导航, local mode) or relays every ESP32 message to the cloud (云端导航, cloud mode). Both modes produce the same `dest` / `nav` messages. The app also runs obstacle detection (YOLO) on the video and turns route instructions and obstacle alerts into **English (en-US) speech** for the ESP32 speaker. **By default it uses the iPhone's own GPS for the position**, like Apple Maps, because a phone is much more accurate in the city than a small GPS module.
-- **Cloud** (cloud mode only): speech recognition, place search, walking route.
+- **ESP32**: sends microphone recordings and camera video, plays the speech the app sends, and gives its own emergency warning (radar / ultrasonic). The `heard` / `dest` / `nav` messages it receives are only printed to the serial port.
+- **iPhone app** (`app/`): does the navigation itself. It recognizes the recording on the phone (Apple Speech, en-US), calls Google Places and Routes directly, and tracks progress along the route. It also runs obstacle detection (YOLO) on the video and turns route instructions and obstacle alerts into **English (en-US) speech** for the ESP32 speaker. **It uses the iPhone's own GPS for the position**, like Apple Maps, because a phone is much more accurate in the city than a small GPS module.
+
+The old cloud server (FastAPI + faster-whisper) that used to do the navigation is kept in `legacy/cloud/` and is no longer used.
 
 ## Bluetooth setup
 
@@ -35,21 +36,9 @@ The ESP32 is the BLE **peripheral** (GATT server). The iPhone connects to it.
 
 ## ESP32 → iPhone
 
-### GPS (TX, optional)
-
-```json
-{"t":"gps","lat":40.807500,"lng":-73.962600}
-```
-
-The app only uses these messages when its 位置来源 (location source) setting is **ESP32 GPS**. With the default setting, **iPhone GPS**, it ignores them and sends the phone's position in the same format instead. The firmware can still send GPS; it does no harm.
-
-- Send every 1–2 seconds while the GPS has a fix. The app uploads at most one position every 2 seconds.
-- Use 6 decimal places. With Arduino `String(lat, 6)` or `snprintf("%.6f")`. Plain `String(lat)` keeps only 2 decimals (about 1 km error).
-- **Don't send when there is no fix.** Many GPS libraries report `0,0` before they have a fix, and the cloud rejects `0,0`.
-
 ### Recording a destination (TX + AUDIO)
 
-When the user presses the button on the ESP32, or 说目的地 in the app, and says where to go:
+When the user presses the button on the ESP32, or **Say Destination** in the app, and says where to go:
 
 1. TX: `{"t":"audio_start","rate":16000,"bits":16,"ch":1,"bytes":146090}`
 2. AUDIO: the raw recording, in pieces of up to 180 bytes, about 10 ms apart.
@@ -72,20 +61,20 @@ If the board is already recording or sending a recording, it ignores the request
 
 ### Camera video (VIDEO)
 
-The ESP32 starts streaming as soon as the iPhone connects; no start command is needed. The **iPhone** runs obstacle detection (YOLO) on each frame. This does not go through the cloud.
+The ESP32 starts streaming as soon as the iPhone connects; no start command is needed. The **iPhone** runs obstacle detection (YOLO) on each frame.
 
 - Each frame is **160 × 120 RGB565, 38,400 bytes**, split over many notifications.
 - Every notification starts with a **6-byte header**, three little-endian `UInt16`s: `frame_id` (wraps after 65535), `offset` of this piece inside the frame, `total` (always 38400). The rest is pixel data. Example first packet: `01 00 00 00 00 96`; the next one `01 00 AE 00 00 96` (174 bytes of pixels per 180-byte notification).
 - The app starts a frame at `offset == 0` and only accepts the same `frame_id` at exactly the expected offset. A missing, repeated or out-of-order piece drops the half frame; the app waits for the next `offset == 0`.
-- Pixel bytes keep the camera driver's order. The app assumes **high byte first**; if colours are swapped on a real board, turn on 设置 > 交换颜色字节 (swap colour bytes).
+- Pixel bytes keep the camera driver's order. The app assumes **high byte first**; if colours are swapped on a real board, turn on Settings > Swap color bytes (swap colour bytes).
 - While the button recording is being sent, the ESP32 pauses video and resumes with a new frame afterwards.
 - If the iPhone is still running YOLO on the previous frame, it skips the new one.
 
 The old JPEG channel (IMAGE characteristic `D76F0B2A-…` with `img_start` / `img_end`) is no longer used; the app code for it is in `app/legacy/`.
 
-### Other sensors (TX)
+### Other messages (TX)
 
-Any other message with a `"t"` field, for example `{"t":"lidar","m":3.4}`, is forwarded to the cloud. The cloud ignores these for now.
+The board does not send GPS: the app uses the iPhone's GPS. The current firmware still sends one ultrasonic reading every 500 ms, alternating between the two sensors, for example `{"t":"ultrasonic","id":1,"cm":87.2}` (`cm` is `null` when there is no reading). The app ignores it; the radar and ultrasonic sensors are used on the board for the emergency warning. The app ignores any other message with a `"t"` field.
 
 ### Speech control replies (TX, protocol v2)
 
@@ -108,20 +97,11 @@ Only sent after the app has said `{"t":"hello","v":2}` (see [Speech priority and
 | `{"t":"nav","status":"ok","trip":"L1","route":1,"step":0,"now":"Head northwest on Broadway","in_m":29,"left_m":242,"maneuver":"TURN_LEFT","next":"Turn left onto W 114th St","next_note":"Take the stairs"}` | The next instruction |
 | `{"t":"nav","status":"ended","trip":"L1"}` | The user ended navigation in the app (结束导航) |
 | `{"t":"hello","v":2}` | Sent once after every connection: the app speaks speech protocol v2 |
-| `{"t":"record"}` | Start a destination recording, like pressing the button (app button 说目的地). Answered with `record` start / busy, see [Recording a destination](#recording-a-destination-tx--audio) |
+| `{"t":"record"}` | Start a destination recording, like pressing the button (app button Say Destination). Answered with `record` start / busy, see [Recording a destination](#recording-a-destination-tx--audio) |
 | `{"t":"speech_cancel","ids":[3,16388]}` | Don't play these clips (already fully sent); stop them if one is playing |
 | `{"t":"speech_cancel","id":16389,"sent":5642}` | The app stopped sending clip `id` after `sent` bytes (header included). The next SPEAKER byte after that belongs to the next clip |
-| `{"t":"error","msg":"cloud"}` | The iPhone could not reach the cloud. It can repeat every few seconds, so don't beep for every one. |
-| `{"t":"obstacles","items":[{"name":"行人","label":"person","pos":"left","area":11,"conf":94}]}` | Obstacles in the last video frame (sent after every analysed frame) |
 
-`obstacles` fields:
-
-- `items`: at most 3 objects, **largest first**. A larger box usually means a nearer object. An empty list means nothing was found.
-- `name`: Chinese name (行人 pedestrian, 汽车 car, 公交车 bus, 自行车 bicycle, 红绿灯 traffic light, 长椅 bench …).
-- `label`: English COCO class name (`person`, `car`, `bus`, `bicycle`, `traffic light`, `bench` …).
-- `pos`: `left`, `center` or `right`: where the object is in the frame.
-- `area`: how much of the frame the box covers, in percent (0–100).
-- `conf`: how sure the detector is, in percent (0–100).
+`heard`, `dest` and `nav` are only printed on the board's serial port; the board hears everything through SPEAKER. Obstacle detection results are not sent to the board: obstacle alerts arrive as speech ("Bicycle ahead.").
 
 `dest` status values:
 
@@ -145,10 +125,10 @@ Only sent after the app has said `{"t":"hello","v":2}` (see [Speech priority and
 
 `nav` fields:
 
-- `trip`: one id per destination (`L1`, `L2` … in local mode, `<boot id>-<n>` from the cloud). A new destination gets a new id, so old instructions can be recognised and dropped.
+- `trip`: one id per destination (`L1`, `L2` …). A new destination gets a new id, so old instructions can be recognised and dropped.
 - `route`: +1 every time a new route is computed for the same trip (rerouting after leaving the route).
-- `step`: index of the current step in that route. `trip` + `route` + `step` identify an instruction, so the app announces each step once, even when GPS jitters around a corner, and two different left turns in a row are both announced. Older messages without these fields still work (the app then compares the text).
-- `now`: the step the user is on right now. The cloud tracks progress along the route, so this changes right after each turn.
+- `step`: index of the current step in that route. `trip` + `route` + `step` identify an instruction, so the app announces each step once, even when GPS jitters around a corner, and two different left turns in a row are both announced. `dest` / `nav` messages without `trip` (or `nav` without `step`) are not announced.
+- `now`: the step the user is on right now. The app tracks progress along the route, so this changes right after each turn.
 - `in_m`: meters **along the route** to the next maneuver.
 - `left_m`: meters left to the destination.
 - `note` (optional): a warning for the current step, for example `Take the stairs`.
@@ -217,22 +197,24 @@ How the two ends work together (`app/NavAid/SpeechQueue.swift`, `esp32_file/firm
 ## A typical session
 
 ```
-ESP32                         iPhone                        cloud
-  │ gps ───────────────────────▶ │ ── /api/device/message ──▶ │
-  │ ◀──────────── nav: no_destination ◀──────────────────────── │
-  │ audio_start, PCM…, audio_end ▶ │ ── /api/device/audio (WAV) ▶│ speech → place → route
-  │ ◀── heard, dest: ok, nav: ok ◀──────────────────────────────│
-  │ gps (every 1–2 s) ─────────▶ │ ─────────────────────────▶ │ new route after moving 30 m
-  │ ◀──────────── nav: ok / arrived ◀───────────────────────────│
-  │ ◀── SPEAKER: "Turn left onto Broadway." (en-US PCM)          │
-  │                               │ 结束导航 ── nav_end ───────▶ │
-  │ ◀──────────── nav: ended ◀──────────────────────────────────│
+ESP32                              iPhone                          Google
+  │ ◀── RX: record (说目的地) ────────── │
+  │ ── record: start ─────────────────▶ │
+  │ ── audio_start, PCM…, audio_end ──▶ │ speech → text (on the phone)
+  │                                     │ ── place search, route ────▶ │
+  │ ◀── RX: heard, dest: ok, nav: ok ── │
+  │ ◀── SPEAKER: "Route to …" (en-US)   │
+  │                                     │ iPhone GPS every 2 s → progress along the route
+  │ ◀── RX: nav: ok / arrived ───────── │ new route only when off the route
+  │ ◀── SPEAKER: "Turn left onto Broadway."
+  │                                     │ 结束导航
+  │ ◀── RX: nav: ended ──────────────── │
 ```
 
 ## Testing
 
 Test with the real ESP32 and a real iPhone. The old simulated ESP32 (test recording and test video frame) is kept in `app/legacy/simulation/` and is no longer built into the app.
 
-Without hardware, `app/Tests/run_tests.sh` checks the speech logic on a Mac: a GPS walk (local and cloud), YOLO alerts, priorities, cancelling and reconnecting. It records the BLE traffic and replays it through the real firmware code (`esp32_file/tests/`), which checks what the speaker would play.
+Without hardware, `app/Tests/run_tests.sh` checks the speech logic on a Mac: a GPS walk, YOLO alerts, priorities, cancelling and reconnecting. It records the BLE traffic and replays it through the real firmware code (`esp32_file/tests/`), which checks what the speaker would play.
 
 The ESP32 firmware itself is in `esp32_file/`.

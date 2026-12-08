@@ -17,7 +17,7 @@ func startTrip(_ rig: VoiceRig, trip: String = "T1", name: String = "Butler Libr
     rig.center.handle(navMessage(trip, step: 0, now: "Head north on Broadway", inM: 150, left: 300))
 }
 
-// 在 time 秒处理完一帧（画面在 0.2 秒前收齐）
+// Process a frame at time seconds; the frame was received 0.2 seconds earlier.
 func frameAt(_ rig: VoiceRig, _ time: Double, _ sightings: [Sighting]) -> String? {
     rig.run(until: time)
     return rig.center.frame(sightings, capturedAt: time - 0.2)
@@ -96,7 +96,7 @@ func speechTests(traces: URL?) {
     let personID = late.link.clipsStarted.first { $0.text == "Pedestrian ahead." }?.id ?? 0
     check(!late.link.fullySent(personID), "合成用了 1 秒，32.6 秒时还在发：最后一包没发")
     check(late.link.commands.contains { $0["id"] as? Int == Int(personID) && $0["sent"] != nil }, "告诉 ESP32 在哪里截断")
-    check(late.logs.contains { $0.contains("停发过期语音：Pedestrian ahead.") }, "日志里记下停发")
+    check(late.logs.contains { $0.contains("Stopped sending expired speech: Pedestrian ahead.") }, "日志里记下停发")
     late.link.writeTrace("late_visual", expect: [
         "heard": ["Route to Butler Library: 300 meters, about 4 minutes.", "Head north on Broadway."],
         "never": ["Pedestrian ahead."],
@@ -120,7 +120,7 @@ func speechTests(traces: URL?) {
     section("场景 4：BLE 在半句时断开再重连；中途换目的地")
     let net = VoiceRig()
     startTrip(net)
-    // ESP32 报告前两句播完的时间取自固件回放（esp32_file/tests/test_traces.py）
+    // The ESP32 playback times for the first two sentences come from firmware replay (esp32_file/tests/test_traces.py).
     net.run(until: 7.85)
     let firstTwo = net.link.clipsStarted.prefix(2).map(\.id)
     expectEqual(firstTwo.count, 2, "概况和第一步都发出去了")
@@ -185,7 +185,7 @@ func speechTests(traces: URL?) {
     _ = stale.center.handle(["t": "dest", "status": "ok", "name": "Low Library", "trip": "T2"])
     stale.run(until: 10)
     expectEqual(stale.sentTexts, [], "旧行程的概况还在合成时就换了目的地：一句也不发")
-    check(stale.logs.contains { $0.contains("丢弃过期语音") }, "日志里记下丢弃")
+    check(stale.logs.contains { $0.contains("Dropped expired speech") }, "日志里记下丢弃")
 
     section("兼容旧固件（没有回 hello v2）：不中途停发、不发取消，新语音照常发")
     let old = VoiceRig(phone: false)

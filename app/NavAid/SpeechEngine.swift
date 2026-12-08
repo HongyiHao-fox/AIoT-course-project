@@ -2,17 +2,17 @@ import AVFoundation
 
 final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
     nonisolated static let sampleRate = 8000.0
-    // 发给 ESP32 的 PCM 和 iPhone 上的播报都用美式英语的声音
+    // Use an American English voice for both ESP32 PCM and iPhone speech.
     nonisolated static let language = "en-US"
 
-    // iPhone 上的一句说完或被停下；参数是 speakOnPhone 的 token
+    // Called when an iPhone utterance finishes or is stopped; the token comes from speakOnPhone.
     var onPhoneDone: ((Int) -> Void)?
 
     private let renderer = AVSpeechSynthesizer()
     private let phoneVoice = AVSpeechSynthesizer()
     private var cache: [String: Data] = [:]
     private var sessionReady = false
-    // 回调处理完之前一直持有 utterance，它的地址就不会被新的 utterance 重用
+    // Retain the utterance until its callback completes so its address cannot be reused prematurely.
     private var phoneTokens: [ObjectIdentifier: (utterance: AVSpeechUtterance, token: Int)] = [:]
 
     override init() {
@@ -24,7 +24,7 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         AVSpeechSynthesisVoice(language: language)
     }
 
-    // 文字 → 8 kHz、16 位、单声道、小端 PCM（发给 ESP32 扬声器）
+    // Convert text to 8 kHz, 16-bit, mono, little-endian PCM for the ESP32 speaker.
     func pcm(for text: String) async -> Data? {
         if let cached = cache[text] { return cached }
         guard let pcm = await Self.render(Self.utterance(text), with: renderer) else { return nil }
@@ -36,7 +36,7 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
     func speakOnPhone(_ text: String, token: Int) {
         #if os(iOS)
         if !sessionReady {
-            // 静音键打开时也要能听到；播报时把别的声音调小
+            // Remain audible when the mute switch is on and lower other audio during speech.
             try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.duckOthers])
             sessionReady = true
         }
@@ -82,7 +82,7 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
                 guard let buffer = buffer as? AVAudioPCMBuffer else { return }
                 collector.add(buffer)
             }
-            // 合成器偶尔不发结束信号：15 秒后用已经收到的部分
+            // If the synthesizer never signals completion, use the audio received after 15 seconds.
             DispatchQueue.global().asyncAfter(deadline: .now() + 15) { collector.finish() }
         }
     }
@@ -94,7 +94,7 @@ nonisolated private final class PCMCollector: @unchecked Sendable {
     private var buffers: [AVAudioPCMBuffer] = []
     private var finished = false
 
-    // 长度为 0 的缓冲表示合成结束
+    // A zero-length buffer indicates synthesis is complete.
     func add(_ buffer: AVAudioPCMBuffer) {
         if buffer.frameLength == 0 {
             finish()

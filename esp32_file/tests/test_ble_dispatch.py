@@ -1,3 +1,7 @@
+import struct
+import wave
+
+import machine
 import pytest
 
 import nav_main
@@ -107,13 +111,55 @@ def test_report_retries_hello_after_a_send_error(nav):
     assert nav.hello_pending
 
 
-def test_record_request_starts_like_the_button_and_is_answered(nav):
-    nav._receive(b'{"t":"record"}\n')
-    assert nav.record_pending and nav.navigation == []
-    assert nav_main._want_recording(nav, False, False, False)
-    assert nav.sent == [{"t": "record", "state": "start", "seconds": nav_main.RECORD_SECONDS}]
-    assert not nav.record_pending
+@pytest.mark.parametrize("source", ["app", "button"])
+def test_record_and_upload_left_pcm_after_warmup(nav, tmp_path, monkeypatch, source):
+    if source == "app":
+        nav._receive(b'{"t":"record"}\n')
+    assert nav_main._want_recording(nav, source == "button", False, False) == source
+    assert nav.sent == []
     assert not nav_main._want_recording(nav, False, False, False)
+
+    class Mic:
+        RX, STEREO = 1, 2
+
+        def __init__(self, *args, **kwargs):
+            self.frames = 0
+
+        def readinto(self, buf):
+            if self.frames < nav_main.RATE // 2:
+                assert not nav.sent
+                buf[:] = bytes(len(buf))
+            else:
+                assert bool(nav.sent) == (source == "app")
+                frames = b"".join(struct.pack("<ii", left << 16, 0)
+                                  for left in (1000, -1500, 25000, -30000))
+                buf[:] = frames * (len(buf) // len(frames))
+            self.frames += len(buf) // 8
+            return len(buf)
+
+        def deinit(self):
+            pass
+
+    monkeypatch.setattr(machine, "I2S", Mic)
+    path = tmp_path / "recording.wav"
+    monkeypatch.setattr(nav_main, "WAV_PATH", str(path))
+    received = bytearray()
+
+    def receive_pcm(chunk, session):
+        assert session == nav.session and nav.sent[-1]["t"] == "audio_start"
+        received.extend(chunk)
+
+    nav.send_pcm = receive_pcm
+    nav_main._record_and_send(nav, 17, nav.session, source, lambda: False, lambda: False)
+    expected = struct.pack("<hhhh", 2000, -3000, 32767, -32768) * 20000
+    with wave.open(str(path), "rb") as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getnframes()) == (1, 2, 16000, 80000)
+        assert wav.readframes(80000) == received == expected
+    replies = [{"t": "record", "state": "start", "seconds": 5}] if source == "app" else []
+    assert nav.sent == replies + [
+        {"t": "audio_start", "id": 17, "rate": 16000, "bits": 16, "ch": 1, "bytes": len(expected)},
+        {"t": "audio_end", "id": 17},
+    ]
 
 
 def test_record_request_during_emergency_is_answered_busy(nav):
@@ -142,10 +188,18 @@ def test_record_without_a_connection_does_not_start(nav, capsys):
     assert "请先用手机连接" in capsys.readouterr().out
 
 
-def test_record_reply_that_cannot_be_sent_does_not_start(nav):
+def test_record_reply_that_cannot_be_sent_does_not_upload(nav, monkeypatch):
     def broken(message, session=None):
         raise OSError("BLE 连接已断开或已更换")
 
     nav.send_json = broken
     nav._receive(b'{"t":"record"}\n')
-    assert not nav_main._want_recording(nav, False, False, False)
+    source = nav_main._want_recording(nav, False, False, False)
+
+    def ready(path, *, on_ready, **kwargs):
+        on_ready()
+        pytest.fail("失去连接后不应继续录音")
+
+    monkeypatch.setattr(nav_main, "record_wav", ready)
+    with pytest.raises(OSError):
+        nav_main._record_and_send(nav, 1, nav.session, source, lambda: False, lambda: False)

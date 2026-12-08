@@ -16,7 +16,7 @@ def load(path):
     return lines[0], lines[1:]
 
 
-# 按时间把 App 测试录下的 BLE 写入交给固件：SPEAKER 字节、RX 消息、断线重连、板端紧急告警
+# Replay BLE writes recorded by app tests in time order: SPEAKER bytes, RX messages, disconnect/reconnect, and board-side emergency alerts.
 def replay(board, events, version):
     streams = {}
     hellos = 0
@@ -31,7 +31,7 @@ def replay(board, events, version):
         elif op == "rx":
             if json.loads(event["line"]).get("t") == "hello":
                 if version < 2:
-                    continue  # 旧固件不认识 hello，不回复，App 按旧协议发
+                    continue                      # Older firmware does not recognize hello or reply, so the app uses the legacy protocol.
                 hellos += 1
             board.receive(event["line"].encode())
         elif op == "disconnect":

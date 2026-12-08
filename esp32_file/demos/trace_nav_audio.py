@@ -1,4 +1,4 @@
-"""在 Thonny 按 F5 运行实际导航，在每次喇叭开始播放前打印 I2S1 发送格式。"""
+"""Press F5 in Thonny to run live navigation and print the I2S1 format before each speaker playback."""
 
 import os
 
@@ -6,7 +6,7 @@ from drivers import speaker
 import nav_main
 
 
-# ESP-IDF 的 esp32s3/soc/reg_base.h 和 i2s_reg.h：I2S1 基址 + TX_CONF 偏移。
+# From ESP-IDF esp32s3/soc/reg_base.h and i2s_reg.h: I2S1 base address plus TX_CONF offset.
 TX_CONF = 0x6002D000 + 0x24
 
 

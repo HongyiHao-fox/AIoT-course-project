@@ -8,7 +8,7 @@ FIRMWARE = Path(__file__).resolve().parents[1] / "firmware"
 sys.path.insert(0, str(FIRMWARE))
 
 
-# 板端才有的 machine 模块：只用来让 drivers/*.py 和 nav_main.py 在电脑上能导入
+# Stub the board-only machine module so drivers/*.py and nav_main.py can be imported on a computer.
 class _Pin:
     IN = OUT = PULL_UP = PULL_DOWN = 0
 

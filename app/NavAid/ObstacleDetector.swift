@@ -9,7 +9,7 @@ nonisolated struct Obstacle: Identifiable, Sendable {
     let confidence: Float
     let box: CGRect
 
-    // 框中心的横坐标（画面宽为 1）：小于 0.4 在左，大于 0.6 在右，中间是正前方
+    // The normalized horizontal center of the box: below 0.4 is left, above 0.6 is right, otherwise ahead.
     static let leftEdge = 0.4
     static let rightEdge = 0.6
 
@@ -22,10 +22,10 @@ nonisolated struct Obstacle: Identifiable, Sendable {
     }
 
     var positionName: String {
-        ["left": "左", "center": "中", "right": "右"][position] ?? ""
+        ["left": "Left", "center": "Center", "right": "Right"][position] ?? ""
     }
 
-    // 框占画面的比例：越大一般越近
+    // Fraction of the image covered by the box; larger boxes usually indicate closer objects.
     var area: Double {
         Double(box.width * box.height)
     }
@@ -37,10 +37,10 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
     static let minConfidence: Float = 0.35
 
     static let classes: [Int: (label: String, name: String)] = [
-        0: ("person", "行人"), 1: ("bicycle", "自行车"), 2: ("car", "汽车"), 3: ("motorcycle", "摩托车"),
-        5: ("bus", "公交车"), 7: ("truck", "卡车"), 9: ("traffic light", "红绿灯"), 10: ("fire hydrant", "消防栓"),
-        11: ("stop sign", "停车标志"), 12: ("parking meter", "停车计费器"), 13: ("bench", "长椅"), 16: ("dog", "狗"),
-        25: ("umbrella", "雨伞"), 28: ("suitcase", "行李箱"), 56: ("chair", "椅子"), 58: ("potted plant", "盆栽"),
+        0: ("person", "Pedestrian"), 1: ("bicycle", "Bicycle"), 2: ("car", "Car"), 3: ("motorcycle", "Motorcycle"),
+        5: ("bus", "Bus"), 7: ("truck", "Truck"), 9: ("traffic light", "Traffic light"), 10: ("fire hydrant", "Fire hydrant"),
+        11: ("stop sign", "Stop sign"), 12: ("parking meter", "Parking meter"), 13: ("bench", "Bench"), 16: ("dog", "Dog"),
+        25: ("umbrella", "Umbrella"), 28: ("suitcase", "Suitcase"), 56: ("chair", "Chair"), 58: ("potted plant", "Potted plant"),
     ]
 
     struct Detection: Sendable {
@@ -54,8 +54,8 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .missingModel: "App 里没有 YOLO 模型：先运行 python app/export_yolo.py，再重新编译"
-            case .badOutput: "YOLO 输出格式不对"
+            case .missingModel: "The YOLO model isn't in the app: run python app/export_yolo.py first, then rebuild"
+            case .badOutput: "Unexpected YOLO output format"
             }
         }
     }
@@ -75,7 +75,7 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
         }
     }
 
-    // iPhone 摄像头的实时画面：在调用的线程上等结果
+    // Process live iPhone camera frames synchronously on the calling queue.
     func detectNow(_ pixelBuffer: CVPixelBuffer) throws -> Detection {
         try queue.sync { try run(VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])) }
     }
@@ -95,16 +95,16 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
             throw DetectorError.missingModel
         }
         let config = MLModelConfiguration()
-        config.computeUnits = .all  // 能用神经网络引擎就用
+        config.computeUnits = .all          // Use the neural engine when available.
         let model = try VNCoreMLModel(for: MLModel(contentsOf: url, configuration: config))
         let request = VNCoreMLRequest(model: model)
-        // 整张图拉伸成 640×640，输出坐标除以 640 就是在原图里的比例
+        // Resize the full image to 640×640; output coordinates divided by 640 are normalized to the source image.
         request.imageCropAndScaleOption = .scaleFill
         self.request = request
         return request
     }
 
-    // YOLO26 输出 [1, 300, 6]：x1, y1, x2, y2（以 640×640 为准）、置信度、类别编号
+    // YOLO26 outputs [1, 300, 6]: x1, y1, x2, y2 (relative to 640×640), confidence, and class ID.
     static func parse(_ output: MLMultiArray) -> [Obstacle] {
         guard output.shape.count == 3, output.shape[2].intValue == 6 else { return [] }
         func value(_ row: Int, _ column: Int) -> Double {

@@ -1,8 +1,8 @@
 from nav_server import haversine_m
 
-# 离目的地小于这个距离（米）就算到达
+# Consider the user arrived within this distance of the destination, in meters.
 ARRIVE_M = 15.0
-# 发给 ESP32 的文字最长多少个字符（蓝牙一次只能传一百多个字节）
+# Maximum text length sent to the ESP32; a Bluetooth packet carries only a little over 100 bytes.
 MAX_TEXT = 120
 
 
@@ -12,19 +12,19 @@ def short(text):
 
 
 def heard_message(asr):
-    """语音识别听到的话"""
+    """Speech recognized from the recording."""
     return {"t": "heard", "text": short(asr.get("text"))}
 
 
 def with_trip(message, trip):
-    """App 按 trip（每个目的地一个）丢掉旧行程的消息"""
+    """Trip ID used by the app to discard messages from older trips."""
     if trip:
         message["trip"] = trip
     return message
 
 
 def dest_message(result, trip=None):
-    """目的地找到了没有"""
+    """Whether the destination was found."""
     destination = result.get("destination")
     if destination:
         return with_trip({"t": "dest", "status": "ok", "name": short(destination["name"])}, trip)
@@ -34,9 +34,8 @@ def dest_message(result, trip=None):
 
 
 def nav_message(result, trip=None):
-    """把云端的完整路线变成一条短指令：现在怎么走、多少米后做什么。
-
-    带 trip、route（偏航重算会换）和 step（第几步），App 按它们去重播报。"""
+    """Condense a full cloud route into a short instruction describing what to do and when.
+    Include trip, route (changes after off-route recalculation), and step IDs for announcement deduplication."""
     status = result.get("status")
     if status != "ok":
         return with_trip({"t": "nav", "status": status}, trip)
@@ -45,8 +44,8 @@ def nav_message(result, trip=None):
     destination = result["destination"]
     steps = result["route"]["steps"]
 
-    # 到达：离地点坐标近，或者离路线终点近。
-    # 路线终点在路边，地点坐标可能在建筑里面，两者能差二三十米（例如 Butler Library 差 25 米）。
+    # Arrival is near either the place coordinate or the route endpoint.
+    # The route may end at the curb while the place coordinate is inside a building, differing by 20–30 meters.
     targets = [(destination["lat"], destination["lng"])]
     route_end = (steps[-1].get("end") or {}) if steps else {}
     if "latitude" in route_end and "longitude" in route_end:
@@ -57,7 +56,7 @@ def nav_message(result, trip=None):
     if not steps:
         return with_trip({"t": "nav", "status": "route_not_found"}, trip)
 
-    # progress 由 Navigator 算出：现在走到第几步、沿路线到下一个转弯还有多少米
+    # Navigator computes the current step and route distance to the next turn.
     progress = result.get("progress") or {}
     index = min(max(int(progress.get("step", 0)), 0), len(steps) - 1)
     current = steps[index]
@@ -79,7 +78,7 @@ def nav_message(result, trip=None):
         "in_m": round(in_m),
         "left_m": round(progress.get("left_m", result["route"].get("distance_m", 0))),
     }, trip)
-    # Google 的提示，例如 "Take the stairs"（走楼梯），对视障用户很重要
+    # Google hints, such as "Take the stairs," are important for users with visual impairments.
     note = notes_text(current)
     if note:
         message["note"] = note
@@ -97,6 +96,6 @@ def nav_message(result, trip=None):
 
 
 def notes_text(step):
-    """一步里 Google 给的附加提示，合成一句"""
+    """Combine the additional Google guidance for a step into one sentence."""
     notes = [note.strip() for note in step.get("notes") or [] if note and note.strip()]
     return short("; ".join(notes)) if notes else None

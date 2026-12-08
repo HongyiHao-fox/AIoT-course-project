@@ -26,7 +26,7 @@ final class FakeDevice {
         }
     }
 
-    // 和真 ESP32 一样：把测试图片缩成 160×120 RGB565，按 VIDEO 格式分包发送
+    // Match the real ESP32: resize the test image to 160×120 RGB565 and send VIDEO packets.
     func sendTestImage() {
         guard let url = Bundle.main.url(forResource: "test_image", withExtension: "jpg"),
               let image = UIImage(contentsOfFile: url.path)?.cgImage,
@@ -62,7 +62,7 @@ final class FakeDevice {
         sendLine(["t": "audio_end"])
     }
 
-    // 和真 ESP32 一样按 182 字节一包接收、拼出语音片段
+    // Match the real ESP32 by receiving 182-byte packets and assembling speech clips.
     func receiveSpeaker(_ stream: Data) {
         for chunk in SpeakerStream.chunks(stream, size: 182) {
             for clip in speakerClips.append(chunk) {
@@ -74,7 +74,7 @@ final class FakeDevice {
 
     func receive(_ message: [String: Any]) {
         if message["t"] as? String == "nav" {
-            // 导航指令每 2 秒一条，状态和下一步没变就不重复记
+            // Navigation instructions arrive every 2 seconds; do not record duplicates when status and next step are unchanged.
             let key = "\(message["status"] ?? "") \(message["next"] ?? "")"
             guard key != lastNav else { return }
             lastNav = key
@@ -90,7 +90,7 @@ final class FakeDevice {
         }
     }
 
-    /// 读取 App 里自带的测试录音（16 kHz 单声道 16 位 WAV），返回去掉文件头的 PCM
+    /// Read the bundled test recording (16 kHz, mono, 16-bit WAV) and return its PCM data without the header.
     static func loadTestPCM() -> Data? {
         guard let url = Bundle.main.url(forResource: "test_audio", withExtension: "wav"),
               let wav = try? Data(contentsOf: url), wav.count > 12 else { return nil }

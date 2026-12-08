@@ -1,4 +1,4 @@
-"""LD2451 的 UART 接收和帧解析。"""
+"""UART reception and frame parsing for the LD2451."""
 
 import time
 
@@ -8,7 +8,7 @@ MAX_PAYLOAD = 128
 
 
 def parse_payload(payload):
-    """返回目标报告。载荷长度无效时返回 None。"""
+    """Return a target report, or None if the payload length is invalid."""
     if not payload:
         return {"target_count": 0, "alarm": False, "targets": []}
     if len(payload) < 2:
@@ -31,19 +31,19 @@ def parse_payload(payload):
 
 
 class LidarParser:
-    """保存同一个串口的未完成帧。"""
+    """Store incomplete frames from one serial port."""
 
     def __init__(self):
         self.buffer = b""
 
     def feed(self, data):
-        """输入一批串口字节，返回本批完成的有效报告列表。"""
+        """Process a batch of serial bytes and return the valid reports completed in it."""
         self.buffer += bytes(data)
         reports = []
         while True:
             start = self.buffer.find(HEADER)
             if start < 0:
-                # 帧头可能跨两次 UART 读取。
+                # The frame header may span two UART reads.
                 self.buffer = self.buffer[-(len(HEADER) - 1):]
                 return reports
             if start:
@@ -71,7 +71,7 @@ class LidarParser:
 
 
 def open_uart(uart_id=1, rx_pin=18, tx_pin=17, baudrate=115200):
-    """打开 LD2451 的串口。由调用方在使用结束时释放。"""
+    """Open the LD2451 serial port; the caller must release it when finished."""
     from machine import Pin, UART
 
     return UART(uart_id, baudrate=baudrate, bits=8, parity=None, stop=1,
@@ -79,7 +79,7 @@ def open_uart(uart_id=1, rx_pin=18, tx_pin=17, baudrate=115200):
 
 
 def read_reports(uart, parser):
-    """读取一批当前可用数据，并解析为报告。"""
+    """Read currently available data and parse it into reports."""
     available = uart.any()
     if not available:
         return []
@@ -88,7 +88,7 @@ def read_reports(uart, parser):
 
 
 def monitor(on_report, *, uart_id=1, rx_pin=18, tx_pin=17, baudrate=115200):
-    """轮询串口，将每份有效报告交给回调。退出时释放 UART。"""
+    """Poll the serial port, pass each valid report to the callback, and release UART on exit."""
     parser = LidarParser()
     uart = open_uart(uart_id, rx_pin, tx_pin, baudrate)
     try:

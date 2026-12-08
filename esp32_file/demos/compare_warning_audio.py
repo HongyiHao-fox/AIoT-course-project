@@ -1,4 +1,4 @@
-"""在 Thonny 里按 F5。先听板端生成的音调，再对同一份告警音做两次试听。"""
+"""Press F5 in Thonny to hear a board-generated tone, then play the same warning audio twice."""
 
 import binascii
 import hashlib
@@ -18,7 +18,7 @@ def play_tones():
     output = _open_output(rate, 1)
     try:
         for frequency in (500, 1000):
-            # 160 个样本是 20 ms，对两个频率都是完整周期。
+            # 160 samples are 20 ms and an integer number of cycles for both frequencies.
             block = bytearray(320)
             for i in range(160):
                 sample = round(4000 * math.sin(2 * math.pi * frequency * i / rate))

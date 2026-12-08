@@ -1,4 +1,4 @@
-"""上传 WAV 到导航服务，按需补充起点定位。"""
+"""Upload a WAV file to the navigation service, optionally including the starting location."""
 
 import json
 import os
@@ -50,7 +50,7 @@ def post_json(server, path, headers, data):
 
 
 def upload_wav(server, wav_path, *, token="", location=None):
-    """上传已有的 WAV，返回识别结果或路线。location 格式为 (纬度, 经度)。"""
+    """Upload an existing WAV and return recognition results or a route; location is a (latitude, longitude) pair."""
     auth = {"X-Device-Token": token} if token else {}
     headers = auth.copy()
     headers["Content-Type"] = "audio/wav"
@@ -74,7 +74,7 @@ def upload_wav(server, wav_path, *, token="", location=None):
 
 def record_and_upload(server, *, ssid=None, password="", token="", location=None,
                       wav_path="recording.wav", seconds=5, channel="right"):
-    """连接 Wi-Fi、录音并上传，返回服务端结果。"""
+    """Connect to Wi-Fi, record audio, upload it, and return the server response."""
     connect_wifi(ssid, password)
     print("开始录音，请说出目的地")
     record_wav(wav_path, seconds=seconds, channel=channel)

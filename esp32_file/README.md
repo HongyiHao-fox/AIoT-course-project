@@ -116,9 +116,9 @@ ESP32 广播名为 `NavAid`。手机按服务 UUID `ECA0D6CE-14EC-4EE6-8A95-332A
 
 ### 路线语音播放与延迟测试
 
-在 NavAid 测试模式的「路线语音」点「朗读」（默认句子 "In 20 meters, turn left."，App 用 en-US 声音合成）。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后路线语音从句首重播。断线时清除旧连接的语音。
+在 NavAid 的 Test Mode 里，Route Speech 区点 Speak（默认句子 "In 20 meters, turn left."，App 用 en-US 声音合成）。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后路线语音从句首重播。断线时清除旧连接的语音。
 
-测约 6 秒的一句话时，从点「朗读」计时到实际听到第一个字，记录秒数。8000 Hz 单声道 16 位的 6 秒语音包含 96,000 字节。若 App 提示固件没有扬声器特征，可以关闭再打开 iPhone 蓝牙并重连。解析器的电脑测试可在 `esp32_file/firmware/` 中运行 `python -c "from navaid import speaker_stream; speaker_stream.verify_parser()"`。
+测约 6 秒的一句话时，从点 Speak 计时到实际听到第一个字，记录秒数。8000 Hz 单声道 16 位的 6 秒语音包含 96,000 字节。若 App 提示固件没有扬声器特征，可以关闭再打开 iPhone 蓝牙并重连。解析器的电脑测试可在 `esp32_file/firmware/` 中运行 `python -c "from navaid import speaker_stream; speaker_stream.verify_parser()"`。
 
 ### 语音优先级（协议 v2）
 
@@ -172,6 +172,8 @@ iOS 工程中，在 `BLEProtocol.swift` 增加 VIDEO UUID，在 `BLEManager.swif
 
 ## I2S 麦克风
 
+INMP441 专项测试可在 Thonny 中按 Ctrl+C 停止导航，打开 [demos/inmp441.py](demos/inmp441.py) 后按 F5。板端需约 1 MB 空闲空间。先保持安静 2 秒，再按提示说话 3 秒。脚本在同一次采集中保存两个声道，打印各声道安静段和说话段的 RMS（去掉直流偏移，按 16 位 PCM 计）。下载 `/inmp441_left.wav` 和 `/inmp441_right.wav` 试听，串口会列出各自使用的增益。原始的 32 位立体声保存在 `/inmp441_raw.wav`。
+
 沿用原脚本的 I2S0 接线。SCK 接 GPIO14，WS 接 GPIO21，SD 接 GPIO1。默认录制右声道，输出 16 kHz、16 位、单声道 PCM WAV。
 
 ```python
@@ -179,7 +181,7 @@ from demos import microphone
 microphone.run()
 ```
 
-默认录制 5 秒。串口应显示 WAV 校验通过及 160000 字节 PCM。把板端的 `recording.wav` 下载到电脑，播放确认能听见刚才的声音。如果麦克风配置为左声道，可用 `microphone.run(channel="left")`。
+单次测试默认录制右声道 5 秒，保存到 `recording.wav`。要对比两个声道，在 Thonny 中停止导航程序，打开 [demos/microphone.py](demos/microphone.py) 并按 F5。按串口提示对着麦克风说话，右、左声道各录 5 秒。串口会显示每段录音的非零采样数和最小、最大值。下载板端的 `/mic_right.wav` 和 `/mic_left.wav` 试听，用能听清人声的声道设置 `nav_main.py` 中的 `MIC_CHANNEL`。
 
 ## LD2451 UART
 

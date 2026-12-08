@@ -1,0 +1,6 @@
+# Dependencies for the web service (server/app.py), installed during Cloud Run deployment.
+fastapi==0.138.0
+uvicorn==0.52.4
+pydantic==2.14.3
+requests==2.34.2
+faster-whisper==1.2.1

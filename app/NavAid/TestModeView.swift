@@ -2,11 +2,10 @@ import SwiftUI
 
 struct TestModeView: View {
     @ObservedObject private var bridge = Bridge.shared
-    @AppStorage(Bridge.locationSourceKey) private var locationSource = "phone"
     @State private var testDestination = ""
     @State private var testSpeech = "In 20 meters, turn left."
     @State private var showSettings = false
-    // 启动参数 -openPhoneCamera YES 直接打开（模拟器测试用）
+    // For simulator testing, launch with -openPhoneCamera YES to open the camera directly.
     @State private var showPhoneCamera = UserDefaults.standard.bool(forKey: "openPhoneCamera")
 
     var body: some View {
@@ -14,29 +13,21 @@ struct TestModeView: View {
             DeviceSection(ble: bridge.ble)
 
             Section {
-                Picker("位置来源", selection: $locationSource) {
-                    Text("iPhone GPS").tag("phone")
-                    Text("ESP32 GPS").tag("esp32")
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: locationSource) { _, source in bridge.setLocationSource(phone: source == "phone") }
-                if locationSource == "phone" {
-                    LocationRow(location: bridge.location)
-                }
+                LocationRow(location: bridge.location)
             } header: {
-                Text("位置")
+                Text("Location")
             } footer: {
-                Text("测试模式也接受 Xcode 底部定位按钮模拟的位置；真实模式不接受。")
+                Text("Test Mode also accepts locations simulated with Xcode's location button at the bottom; Real Mode does not.")
             }
 
             Section {
-                TextField("要朗读的文字", text: $testSpeech)
-                Button("朗读") { bridge.speak(testSpeech) }
+                TextField("Text to speak", text: $testSpeech)
+                Button("Speak") { bridge.speak(testSpeech) }
                     .disabled(testSpeech.trimmingCharacters(in: .whitespaces).isEmpty)
             } header: {
-                Text("路线语音")
+                Text("Route Speech")
             } footer: {
-                Text("用英文（en-US）合成语音，发给 ESP32 的扬声器；设置里打开「也在 iPhone 上播放」时手机也会读。导航时路线指令和前方行人、自行车、汽车的提醒会自动朗读。")
+                Text("Synthesizes English (en-US) speech and sends it to the ESP32's speaker; if \"Also play on iPhone\" is on in Settings, the phone reads it too. During navigation, route instructions and warnings about pedestrians, bicycles and cars ahead are spoken automatically.")
             }
 
             CameraSection(bridge: bridge)
@@ -45,48 +36,48 @@ struct TestModeView: View {
                 Button {
                     showPhoneCamera = true
                 } label: {
-                    Label("打开 iPhone 摄像头识别", systemImage: "camera.viewfinder")
+                    Label("Open iPhone Camera Detection", systemImage: "camera.viewfinder")
                 }
             } header: {
-                Text("iPhone 摄像头")
+                Text("iPhone Camera")
             } footer: {
-                Text("不用 ESP32，直接用 iPhone 的后置摄像头实时识别行人、车辆等。竖着拿手机。连着 ESP32 时，结果也会每秒发给它一次。")
+                Text("Detects pedestrians, vehicles and more in real time with the iPhone's rear camera, without the ESP32. Hold the phone upright.")
             }
 
             NavigationInfoSection(bridge: bridge)
 
             Section {
-                LabeledContent("状态", value: bridge.cloudStatus)
-                Button("测试连接") { bridge.checkCloud() }
+                LabeledContent("Status", value: bridge.navStatus)
+                Button("Check") { bridge.checkNavigation() }
             } header: {
-                Text("导航")
+                Text("Navigation")
             } footer: {
-                Text("导航方式（iPhone + Google 或云端服务器）、Google 密钥和服务器地址在右上角的设置里。")
+                Text("The iPhone calls Google directly. The Google API key is in Settings at the top right.")
             }
 
             Section {
                 RecordButton(bridge: bridge)
-                TextField("输入目的地", text: $testDestination)
-                    .accessibilityLabel("测试目的地")
-                Button("发送") {
+                TextField("Enter destination", text: $testDestination)
+                    .accessibilityLabel("Test destination")
+                Button("Send") {
                     let text = testDestination.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty { bridge.sendTestDestination(text) }
                 }
-                Button("结束导航", role: .destructive) { bridge.endNavigation() }
+                Button("End Navigation", role: .destructive) { bridge.endNavigation() }
             } header: {
-                Text("目的地")
+                Text("Destination")
             } footer: {
-                Text("「说目的地」让 ESP32 录 5 秒，和按 ESP32 上的按键一样，用英文说，例如 \"Take me to the Butler Library\"。本机导航在 iPhone 上识别，云端模式由服务器识别。输入框只在测试时用。")
+                Text("\"Say Destination\" has the ESP32 record for 5 seconds, the same as pressing the button on the ESP32. Speak in English, e.g. \"Take me to the Butler Library\". Speech is recognized on the iPhone. The text field is for testing only.")
             }
 
-            Section("记录") {
+            Section("Log") {
                 LogList(bridge: bridge)
             }
         }
-        .navigationTitle("测试模式")
+        .navigationTitle("Test Mode")
         .toolbar { SettingsButton(isPresented: $showSettings) }
         .sheet(isPresented: $showSettings) { SettingsView() }
-        // 用 sheet 而不是全屏：全屏会让测试模式页面"消失"，触发 leaveMode()
+        // Use a sheet instead of full screen so Test Mode does not disappear and trigger leaveMode().
         .sheet(isPresented: $showPhoneCamera) { PhoneCameraView() }
         .onAppear { bridge.enter(.test) }
         .onDisappear { bridge.leaveMode() }

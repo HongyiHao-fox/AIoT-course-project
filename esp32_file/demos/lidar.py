@@ -1,10 +1,10 @@
-"""验证 LD2451 帧解析和实际 UART 数据。"""
+"""Validate LD2451 frame parsing and live UART data."""
 
 from drivers import lidar
 
 
 def verify_parser():
-    """无需雷达，用分段输入验证重新同步和目标字段。"""
+    """Validate resynchronization and target fields with chunked input; no radar is required."""
     parser = lidar.LidarParser()
     payload = bytes((1, 1, 118, 6, 1, 18, 85))
     frame = lidar.HEADER + bytes((len(payload), 0)) + payload + lidar.TAIL

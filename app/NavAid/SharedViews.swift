@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 两个模式共用的界面部件
+// Views shared by both modes.
 
 struct DeviceSection: View {
     @ObservedObject var ble: BLEManager
@@ -15,29 +15,29 @@ struct DeviceSection: View {
                 Text(ble.status)
             }
             HandOverButtons(ble: ble)
-            Button(ble.chosenID == nil ? "选择设备" : "换一台设备（现在：\(ble.chosenName ?? "")）") { showPicker = true }
+            Button(ble.chosenID == nil ? "Choose Device" : "Switch Device (current: \(ble.chosenName ?? ""))") { showPicker = true }
         } header: {
             Text("ESP32")
         } footer: {
             if !ble.isReady {
-                Text("App 只连接按 docs/ble_protocol.md 广播 NavAid 蓝牙服务的 ESP32。不用在 iPhone 的蓝牙设置里配对。")
+                Text("The app only connects to an ESP32 advertising the NavAid Bluetooth service described in docs/ble_protocol.md. You don't need to pair it in the iPhone's Bluetooth settings.")
             }
         }
         .sheet(isPresented: $showPicker) { DevicePickerView(ble: ble) }
     }
 }
 
-// 一块 ESP32 同时只能连一台手机：断开后不自动重连，队友的手机才能连上
+// An ESP32 connects to one phone at a time; it does not reconnect after release so a teammate can connect.
 struct HandOverButtons: View {
     @ObservedObject var ble: BLEManager
 
     var body: some View {
         if ble.paused {
-            Button("连接 ESP32") { ble.resume() }
+            Button("Connect ESP32") { ble.resume() }
         } else {
-            Button("断开（让给队友用）") { ble.release() }
+            Button("Disconnect (let a teammate use it)") { ble.release() }
             if !ble.isReady {
-                Button("重新连接") { ble.reconnect() }
+                Button("Reconnect") { ble.reconnect() }
             }
         }
     }
@@ -54,7 +54,7 @@ struct DevicePickerView: View {
                     if ble.nearby.isEmpty {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("正在搜索附近的 ESP32…").foregroundStyle(.secondary)
+                            Text("Searching for nearby ESP32 devices…").foregroundStyle(.secondary)
                         }
                     }
                     ForEach(ble.nearby.sorted { $0.rssi > $1.rssi }) { device in
@@ -65,7 +65,7 @@ struct DevicePickerView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.name).foregroundStyle(.primary)
-                                    Text("信号\(device.signal)（\(device.rssi) dBm）")
+                                    Text("Signal: \(device.signal) (\(device.rssi) dBm)")
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }
@@ -75,25 +75,25 @@ struct DevicePickerView: View {
                                 }
                             }
                         }
-                        .accessibilityLabel("\(device.name)，信号\(device.signal)\(device.id == ble.chosenID ? "，已选择" : "")")
+                        .accessibilityLabel("\(device.name), signal \(device.signal)\(device.id == ble.chosenID ? ", selected" : "")")
                     }
                 } header: {
-                    Text("附近的设备")
+                    Text("Nearby Devices")
                 } footer: {
-                    Text("把你自己的 ESP32 拿到手机旁边，信号最强的通常就是它。选好以后，这台 iPhone 只会自动连接这一块，不会连到队友的板子上。")
+                    Text("Hold your own ESP32 next to the phone; the one with the strongest signal is usually yours. Once you choose one, this iPhone will only auto-connect to that board and never to a teammate's.")
                 }
 
                 if ble.chosenID != nil {
                     Section {
-                        Button("忘记这台设备", role: .destructive) { ble.forget() }
+                        Button("Forget This Device", role: .destructive) { ble.forget() }
                     }
                 }
             }
-            .navigationTitle("选择 ESP32")
+            .navigationTitle("Choose ESP32")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
             .onAppear { ble.startBrowsing() }
@@ -106,7 +106,7 @@ struct LocationRow: View {
     @ObservedObject var location: LocationProvider
 
     var body: some View {
-        LabeledContent("定位", value: location.status)
+        LabeledContent("Location", value: location.status)
     }
 }
 
@@ -114,11 +114,11 @@ struct NavigationInfoSection: View {
     @ObservedObject var bridge: Bridge
 
     var body: some View {
-        Section("导航") {
+        Section("Navigation") {
             LabeledContent("GPS", value: bridge.lastGPS)
-            LabeledContent("听到", value: bridge.heard)
-            LabeledContent("目的地", value: bridge.destination)
-            LabeledContent("指令", value: bridge.instruction)
+            LabeledContent("Heard", value: bridge.heard)
+            LabeledContent("Destination", value: bridge.destination)
+            LabeledContent("Instruction", value: bridge.instruction)
         }
     }
 }
@@ -136,7 +136,7 @@ struct CameraSection: View {
                     .accessibilityHidden(true)
             }
             if bridge.cameraImage != nil && bridge.obstacles.isEmpty {
-                Text("没有发现障碍物").foregroundStyle(.secondary)
+                Text("No obstacles detected").foregroundStyle(.secondary)
             }
             ForEach(bridge.obstacles.prefix(5)) { obstacle in
                 LabeledContent(
@@ -148,9 +148,9 @@ struct CameraSection: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } header: {
-            Text("摄像头 · 障碍物")
+            Text("Camera · Obstacles")
         } footer: {
-            Text("ESP32 的 160×120 视频通过蓝牙传到 iPhone，在手机上用 YOLO 逐帧识别，结果发回 ESP32。颜色不对时到设置里打开「交换颜色字节」。")
+            Text("The ESP32's 160×120 video is streamed to the iPhone over Bluetooth, and YOLO detects obstacles frame by frame on the phone. During navigation, confirmed pedestrians, bicycles and cars are announced. If the colors look wrong, turn on \"Swap color bytes\" in Settings.")
         }
     }
 }
@@ -182,7 +182,7 @@ struct ObstacleBoxes: View {
     }
 }
 
-/// 「说目的地」：请 ESP32 录音，和按 ESP32 上的录音键一样
+/// Ask the ESP32 to record a destination, just like pressing its recording button.
 struct RecordButton: View {
     @ObservedObject var bridge: Bridge
     @ObservedObject var ble: BLEManager
@@ -196,10 +196,10 @@ struct RecordButton: View {
         Button {
             bridge.requestRecording()
         } label: {
-            Label(bridge.recordingStatus ?? "说目的地", systemImage: "mic.fill")
+            Label(bridge.recordingStatus ?? "Say Destination", systemImage: "mic.fill")
         }
         .disabled(!ble.isReady || bridge.recordingStatus != nil)
-        .accessibilityHint("让 ESP32 录 5 秒，说出要去的地方")
+        .accessibilityHint("Has the ESP32 record for 5 seconds so you can say where you want to go")
     }
 }
 
@@ -208,7 +208,7 @@ struct LogList: View {
 
     var body: some View {
         if bridge.log.isEmpty {
-            Text("还没有记录").foregroundStyle(.secondary)
+            Text("No log entries yet").foregroundStyle(.secondary)
         }
         ForEach(bridge.log.reversed()) { entry in
             Text(entry.text)
@@ -219,11 +219,8 @@ struct LogList: View {
 
 struct SettingsView: View {
     @ObservedObject private var bridge = Bridge.shared
-    @AppStorage(Bridge.serverURLKey) private var serverURL = ""
-    @AppStorage(Bridge.tokenKey) private var token = ""
     @AppStorage(Bridge.swapColorBytesKey) private var swapColorBytes = false
     @AppStorage(Bridge.speakOnPhoneKey) private var speakOnPhone = true
-    @AppStorage(Bridge.navigationModeKey) private var navigationMode = "phone"
     @AppStorage(Bridge.googleKeyKey) private var googleKey = ""
     @Environment(\.dismiss) private var dismiss
 
@@ -231,66 +228,39 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("导航方式", selection: $navigationMode) {
-                        Text("iPhone + Google").tag("phone")
-                        Text("云端服务器").tag("cloud")
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: navigationMode) { _, _ in bridge.checkCloud() }
-                    if navigationMode == "phone" {
-                        SecureField("Google API 密钥", text: $googleKey)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityLabel("Google API 密钥")
-                            .onChange(of: googleKey) { _, _ in bridge.checkCloud() }
-                    }
-                    LabeledContent("状态", value: bridge.cloudStatus)
+                    SecureField("Google API Key", text: $googleKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("Google API Key")
+                        .onChange(of: googleKey) { _, _ in bridge.checkNavigation() }
+                    LabeledContent("Status", value: bridge.navStatus)
                 } header: {
-                    Text("导航")
+                    Text("Navigation")
                 } footer: {
-                    Text(navigationMode == "phone"
-                         ? "iPhone 直接调用 Google Places 和 Routes，不需要服务器。密钥只存在这台手机上。请在 Google Cloud 里把密钥限制为这两个 API 和 iOS App（com.hongyihao.navaid），并设置每日配额。"
-                         : "使用你们自己的云端服务器（server/app.py）。")
-                }
-
-                if navigationMode == "cloud" {
-                    Section {
-                        TextField("点这里填服务器地址（必填）", text: $serverURL)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityLabel("服务器地址")
-                        SecureField("设备密码（没有设置可以留空）", text: $token)
-                            .accessibilityLabel("设备密码")
-                        Button("测试连接") { bridge.checkCloud() }
-                    } header: {
-                        Text("云端")
-                    } footer: {
-                        Text("模拟器：http://127.0.0.1:8000。真 iPhone：电脑的局域网 IP，例如 http://10.206.13.1:8000；部署到云上以后填 https:// 开头的网址。")
-                    }
+                    Text("The iPhone calls Google Places and Routes directly, so no server is needed. The key is stored only on this phone. In Google Cloud, restrict the key to these two APIs and to the iOS app (com.hongyihao.navaid), and set a daily quota.")
                 }
 
                 Section {
-                    Toggle("也在 iPhone 上播放", isOn: $speakOnPhone)
+                    Toggle("Also play on iPhone", isOn: $speakOnPhone)
                 } header: {
-                    Text("路线语音")
+                    Text("Route Speech")
                 } footer: {
-                    Text("路线指令会合成语音发给 ESP32 的扬声器（需要固件支持）。打开这个开关，iPhone 或耳机也同时播放。")
+                    Text("Route instructions are synthesized as speech and sent to the ESP32's speaker (requires firmware support). Turn this on to also play them on the iPhone or headphones.")
                 }
 
                 Section {
-                    Toggle("交换颜色字节", isOn: $swapColorBytes)
+                    Toggle("Swap color bytes", isOn: $swapColorBytes)
                 } header: {
-                    Text("ESP32 视频")
+                    Text("ESP32 Video")
                 } footer: {
-                    Text("用红色和蓝色的物体对着 ESP32 摄像头：颜色颠倒或花屏时打开，下一帧生效。")
+                    Text("Point red and blue objects at the ESP32 camera: turn this on if the colors are reversed or the picture is garbled. It takes effect on the next frame.")
                 }
             }
-            .navigationTitle("设置")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
         }
@@ -304,7 +274,7 @@ struct SettingsButton: View {
         Button {
             isPresented = true
         } label: {
-            Label("设置", systemImage: "gearshape")
+            Label("Settings", systemImage: "gearshape")
         }
     }
 }

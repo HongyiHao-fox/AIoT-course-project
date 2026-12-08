@@ -9,7 +9,7 @@ func bike(_ x: Double) -> Sighting {
     thing("bicycle", x: x)
 }
 
-// 按时间喂一串画面（处理延迟 0.3 秒），返回 (时间, 说了什么)
+// Feed frames in time order with a 0.3-second processing delay; return (time, spoken text).
 func feed(_ alerter: inout ObstacleAlerter, _ frames: [(Double, [Sighting])], delay: Double = 0.3) -> [(Double, String)] {
     var said: [(Double, String)] = []
     for (time, sightings) in frames {
@@ -76,7 +76,7 @@ func alerterTests() {
     print("  同一帧两辆自行车，右边那辆离开后又回来，左边那辆一直在：\(describe(said))")
     expectEqual(said.map(\.0), [1, 11], "两辆车分开跟踪：一起进来说一次，离开的那辆回来再说一次")
 
-    // (画面时间, 处理完的时间, 检测结果)：处理完的时间只往前走
+    // (frame time, processing completion time, detections); completion time only moves forward.
     func timed(_ frames: [(Double, Double, [Sighting])]) -> [(Double, String)] {
         var alerter = ObstacleAlerter()
         return frames.compactMap { time, now, sightings in alerter.update(sightings, at: time, now: now).map { (time, $0) } }

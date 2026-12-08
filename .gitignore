@@ -30,8 +30,8 @@ api.txt
 xcuserdata/
 *.xcuserstate
 
-# Cloud Run 部署用的密钥（由 deploy/cloudrun.sh 生成）
-deploy/env.yaml
+# 旧的 Cloud Run 部署密钥（由 legacy/cloud/deploy/cloudrun.sh 生成）
+legacy/cloud/deploy/env.yaml
 
 # iPhone App 的 YOLO 模型（由 app/export_yolo.py 生成）
 app/NavAid/*.mlpackage

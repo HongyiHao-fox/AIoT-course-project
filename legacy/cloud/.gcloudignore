@@ -1,0 +1,10 @@
+# Upload only files required by the web service when deploying to Cloud Run.
+# Exclude API keys (api.txt), the iPhone app, firmware, test recordings, and other unrelated files.
+/*
+!/Dockerfile
+!/server/
+!/voice_recognized/
+/voice_recognized/api.txt
+/voice_recognized/test.m4a
+**/__pycache__/
+**/test_*.py

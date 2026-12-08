@@ -1,19 +1,19 @@
 import CoreGraphics
 import Foundation
 
-// 蓝牙协议（和 docs/ble_protocol.md、ESP32 固件保持一致）
+// Bluetooth protocol shared with docs/ble_protocol.md and the ESP32 firmware.
 enum NavAidBLE {
     static let deviceName = "NavAid"
     static let serviceUUID = "ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4"
-    /// ESP32 → iPhone：JSON 消息，每条以 \n 结尾（notify）
+    /// ESP32 to iPhone: newline-terminated JSON messages (notify).
     static let txUUID = "81E9E9B4-88EE-46F0-BB3F-BB276BBB7939"
-    /// ESP32 → iPhone：录音的原始 PCM 数据（notify）
+    /// ESP32 to iPhone: raw PCM recording data (notify).
     static let audioUUID = "72AF6DDF-3A78-489A-8D63-D5432587E214"
-    /// ESP32 → iPhone：摄像头的 RGB565 视频分包，每包开头 6 字节包头（notify）
+    /// ESP32 to iPhone: RGB565 camera video packets with a 6-byte header (notify).
     static let videoUUID = "67B1D4F3-E28C-48B6-9C13-4D96B137F470"
-    /// iPhone → ESP32：JSON 消息，每条以 \n 结尾（write）
+    /// iPhone to ESP32: newline-terminated JSON messages (write).
     static let rxUUID = "B1563454-43C7-4E07-AC64-5E5B8706901C"
-    /// iPhone → ESP32：给扬声器播放的语音，12 字节片头 + PCM（write without response）
+    /// iPhone to ESP32: speech for playback, with a 12-byte header followed by PCM (write without response).
     static let speakerUUID = "1314016D-65DB-4D72-929F-119DEE8B1BEA"
 }
 
@@ -30,7 +30,7 @@ struct LineFramer {
             if line.last == 0x0D { line.removeLast() }
             if !line.isEmpty { lines.append(line) }
         }
-        // 一直没有换行说明数据乱了，丢掉，避免内存越来越大
+        // Discard data without a newline to prevent unbounded memory growth.
         if buffer.count > maxLineBytes { buffer.removeAll() }
         return lines
     }
@@ -41,7 +41,7 @@ struct LineFramer {
 }
 
 enum DeviceMessage {
-    /// 字典 -> 一行 JSON（带 \n）。键按字母排序，同样的消息每次编码都一样
+    /// Encode a dictionary as newline-terminated JSON with sorted keys for deterministic output.
     static func encode(_ message: [String: Any]) -> Data {
         var data = (try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])) ?? Data("{}".utf8)
         data.append(0x0A)
@@ -53,14 +53,14 @@ enum DeviceMessage {
     }
 }
 
-/// 收集 ESP32 发来的录音：audio_start → 很多 PCM 数据块 → audio_end
+/// Collect an ESP32 recording: audio_start, PCM chunks, then audio_end.
 struct AudioCollector {
     struct Clip {
         let wav: Data
         let receivedBytes: Int
         let expectedBytes: Int?
         let seconds: Double
-        // 音量，占满量程的比例（0…1）：峰值和均方根。只算 16 位录音
+        // Peak and RMS volume as a fraction of full scale (0...1); applies to 16-bit recordings.
         let peak: Double
         let rms: Double
     }
@@ -103,7 +103,7 @@ struct AudioCollector {
     }
 }
 
-// VIDEO 特征的组帧：每包 = 帧号、帧内偏移、整帧长度（都是小端 UInt16）+ RGB565 数据
+// VIDEO frame assembly: each packet contains a frame ID, offset, total frame length (little-endian UInt16), and RGB565 data.
 struct VideoFramer {
     static let width = 160
     static let height = 120
@@ -117,7 +117,7 @@ struct VideoFramer {
 
     private var frameID: UInt16?
     private var buffer = Data()
-    // 收了一半就断掉、被丢弃的帧数
+    // Number of incomplete or discarded frames.
     private(set) var dropped = 0
 
     mutating func append(_ packet: Data) -> Frame? {
@@ -135,7 +135,7 @@ struct VideoFramer {
             discard()
             frameID = id
         } else if frameID != id || offset != buffer.count {
-            // 缺包或乱序：丢掉半帧，等下一帧的首包（刚订阅时收到帧中间的包也走这里）
+            // On missing or out-of-order packets, discard the partial frame and wait for the next frame's first packet.
             discard()
             return nil
         }
@@ -158,7 +158,7 @@ struct VideoFramer {
     }
 }
 
-// RGB565 每个像素 2 字节：5 位红、6 位绿、5 位蓝。bigEndian = 高字节在前（ESP32 摄像头驱动的常见顺序）
+// RGB565 uses 2 bytes per pixel: 5 red bits, 6 green bits, and 5 blue bits. bigEndian means high byte first.
 enum RGB565 {
     static func image(_ pixels: Data, width: Int, height: Int, bigEndian: Bool) -> CGImage? {
         let count = width * height
@@ -185,12 +185,12 @@ enum RGB565 {
     }
 }
 
-// SPEAKER 特征的一段语音：片头 "NVSP"、片段号 UInt16、采样率 UInt16、PCM 字节数 UInt32（小端），后面紧跟 PCM。
-// 不依赖每次写入的边界：ESP32 把收到的字节接起来就能解析
+// A SPEAKER clip has an "NVSP" header, clip ID (UInt16), sample rate (UInt16), PCM byte count (little-endian UInt32), then PCM.
+// Parsing is independent of write boundaries; the ESP32 can concatenate received bytes.
 enum SpeakerStream {
     static let magic = Data("NVSP".utf8)
     static let headerBytes = 12
-    // 最长约 12 秒（8 kHz、16 位）
+    // Maximum clip duration is about 12 seconds at 8 kHz, 16-bit.
     static let maxPCMBytes = 192_000
 
     static func encode(_ pcm: Data, id: UInt16, sampleRate: Int) -> Data {
@@ -211,20 +211,20 @@ enum SpeakerStream {
         }
     }
 
-    // 片段号：高 2 位是类别（0 路线、1 视觉提醒），低 14 位是序号。
-    // 只有回过 hello v2 的固件才看类别；旧固件当成普通编号
+    // Clip ID: high 2 bits are the category (0 route, 1 visual alert); low 14 bits are the sequence number.
+    // Only firmware that replied with hello v2 interprets the category; older firmware treats it as a plain ID.
     static func clipID(sequence: UInt16, kind: SpeechKind) -> UInt16 {
         kind.rawValue << 14 | (sequence & 0x3FFF)
     }
 }
 
-// 等着写进 SPEAKER 特征的语音，按片段排队。每包至少 20 字节，所以发出去的第一包总带着完整的 12 字节片头
+// Speech queued for the SPEAKER characteristic. Each packet is at least 20 bytes, so the first packet includes the full 12-byte header.
 struct SpeakerOutbox {
     private var clips: [(id: UInt16, chunks: [Data], next: Int, sentBytes: Int)] = []
 
     var isEmpty: Bool { clips.isEmpty }
 
-    // 下一包属于哪一句、是不是这一句的最后一包（只看不取）
+    // Inspect which clip the next packet belongs to and whether it is the clip's last packet, without consuming it.
     var upcoming: (id: UInt16, last: Bool)? {
         clips.first.map { ($0.id, $0.next + 1 == $0.chunks.count) }
     }
@@ -234,7 +234,7 @@ struct SpeakerOutbox {
         if !chunks.isEmpty { clips.append((id, chunks, 0, 0)) }
     }
 
-    // 下一包；last 表示写完这一包这一段就发完了
+    // Return the next packet; last is true when it completes the clip.
     mutating func next() -> (chunk: Data, id: UInt16, last: Bool)? {
         guard !clips.isEmpty else { return nil }
         let id = clips[0].id
@@ -246,7 +246,7 @@ struct SpeakerOutbox {
         return (chunk, id, last)
     }
 
-    // 停发一段：还没开始发、发了一部分（返回已发字节数，包括片头）、或者已经不在队列里
+    // Stop a clip: it may be unsent, partially sent (returning bytes sent, including the header), or no longer queued.
     mutating func abort(id: UInt16) -> ClipAbort {
         guard let index = clips.firstIndex(where: { $0.id == id }) else { return .notQueued }
         let clip = clips.remove(at: index)
@@ -258,9 +258,9 @@ struct SpeakerOutbox {
     }
 }
 
-/// 给原始 PCM 加上 44 字节的 WAV 文件头，云端就能直接识别
+/// Add a 44-byte WAV header to raw PCM so speech recognizers can read it.
 enum WAV {
-    // 16 位小端 PCM 的峰值和均方根，占满量程的比例
+    // Peak and RMS of 16-bit little-endian PCM as a fraction of full scale.
     static func level(pcm16 pcm: Data) -> (peak: Double, rms: Double) {
         let count = pcm.count / 2
         guard count > 0 else { return (0, 0) }
@@ -283,11 +283,11 @@ enum WAV {
         wav.appendLittleEndian(UInt32(36 + pcm.count))
         wav.append(Data("WAVE".utf8))
         wav.append(Data("fmt ".utf8))
-        wav.appendLittleEndian(UInt32(16))                       // fmt 块长度
+        wav.appendLittleEndian(UInt32(16))                               // fmt chunk length
         wav.appendLittleEndian(UInt16(1))                        // 1 = PCM
         wav.appendLittleEndian(UInt16(channels))
         wav.appendLittleEndian(UInt32(sampleRate))
-        wav.appendLittleEndian(UInt32(sampleRate * blockAlign))  // 每秒字节数
+        wav.appendLittleEndian(UInt32(sampleRate * blockAlign))          // Bytes per second.
         wav.appendLittleEndian(UInt16(blockAlign))
         wav.appendLittleEndian(UInt16(bitsPerSample))
         wav.append(Data("data".utf8))

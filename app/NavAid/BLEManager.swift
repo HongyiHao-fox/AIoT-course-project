@@ -8,34 +8,34 @@ struct NearbyDevice: Identifiable {
     var rssi: Int
 
     var signal: String {
-        rssi > -60 ? "强" : (rssi > -75 ? "中" : "弱")
+        rssi > -60 ? "Strong" : (rssi > -75 ? "Medium" : "Weak")
     }
 }
 
 final class BLEManager: NSObject, ObservableObject {
-    @Published private(set) var status = "正在启动蓝牙…"
+    @Published private(set) var status = "Starting Bluetooth…"
     @Published private(set) var isReady = false
     @Published private(set) var nearby: [NearbyDevice] = []
-    // 这台 iPhone 选定的 ESP32：只自动连接它，不会连到队友的板子上
+    // The ESP32 selected for this iPhone; auto-connect only to this board, not a teammate's.
     @Published private(set) var chosenID: UUID?
     @Published private(set) var chosenName: String?
-    // 一块 ESP32 只能连一台手机：点「断开」后不再自动重连，让队友的手机连
+    // One phone per ESP32; after release, do not reconnect so a teammate can connect.
     @Published private(set) var paused = false
-    // ESP32 固件有没有扬声器特征（旧固件没有）
+    // Whether the ESP32 firmware exposes the speaker characteristic (older firmware does not).
     @Published private(set) var hasSpeaker = false
 
-    // 固件的语音协议版本：收到固件的 hello v2 以后是 2（支持 speech_cancel 和播放事件），旧固件一直是 1
+    // Speech protocol version: hello v2 enables speech_cancel and playback events; older firmware remains at version 1.
     var speechProtocol = 1
 
     var onTX: ((Data) -> Void)?
     var onAudio: ((Data) -> Void)?
     var onVideo: ((Data) -> Void)?
     var onReadyChange: ((Bool) -> Void)?
-    // 意外断开时 iOS 给的原因（中文），只用来写日志
+    // iOS-provided reason for unexpected disconnects; used only in logs.
     var onDisconnect: ((String) -> Void)?
-    // 一段语音的最后一包已经交给系统发送
+    // The final packet of a speech clip has been handed to the system for transmission.
     var onClipSent: ((UInt16) -> Void)?
-    // 一句的最后一包发出之前问一次；返回 false 表示这一句已经被停发（过期了）
+    // Called before sending the final packet; false means this expired clip was stopped.
     var clipMayFinish: ((UInt16) -> Bool)?
 
     private static let chosenIDKey = "esp32DeviceID"
@@ -53,13 +53,13 @@ final class BLEManager: NSObject, ObservableObject {
     private var rx: CBCharacteristic?
     private var speaker: CBCharacteristic?
     private var outbox = SpeakerOutbox()
-    // RX 写入（带确认）发出和确认的个数：停发半句语音后，等 speech_cancel 被确认再发下一句
+    // Number of acknowledged RX writes sent and confirmed; wait for speech_cancel confirmation before sending after a cutoff.
     private var rxIssued = 0
     private var rxAcked = 0
     private var audioHoldUntil: Int?
     private var seen: [UUID: CBPeripheral] = [:]
     private var browsing = false
-    // 从什么时候开始没连上：超过一段时间还找不到原来的编号，就按名字认板子
+    // If the original peripheral ID is not found after this interval, identify the board by name.
     private var lostSince: Date?
     private var retryTimer: Timer?
 
@@ -71,13 +71,13 @@ final class BLEManager: NSObject, ObservableObject {
         chosenID = defaults.string(forKey: Self.chosenIDKey).flatMap(UUID.init(uuidString:))
         chosenName = defaults.string(forKey: Self.chosenNameKey)
         super.init()
-        // 恢复标识：App 在后台被系统关掉后，蓝牙有动静时系统会把 App 叫醒并恢复连接
+        // State restoration lets iOS wake the app for Bluetooth events and restore connections after termination.
         central = CBCentralManager(
             delegate: self,
             queue: .main,
             options: [CBCentralManagerOptionRestoreIdentifierKey: "NavAidCentral"]
         )
-        // iOS 的"等设备回来"请求偶尔会卡住：没连上时每 10 秒重新发起一次（App 在后台时计时器不运行）
+        // iOS can stall a reconnect request; retry every 10 seconds while disconnected (the timer pauses in the background).
         retryTimer = Timer.scheduledTimer(withTimeInterval: Self.retrySeconds, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.retryIfStuck() }
         }
@@ -95,8 +95,8 @@ final class BLEManager: NSObject, ObservableObject {
         }
     }
 
-    // 语音用 write without response 发送：iOS 缓冲满了就等 peripheralIsReady 再接着发。
-    // 最后一包之前先问 clipMayFinish：过期的句子在这里被截断，ESP32 收不全就不会播
+    // Speech uses write-without-response; wait for peripheralIsReady when the iOS buffer is full.
+    // Check clipMayFinish before the final packet so an expired, incomplete clip is not played by the ESP32.
     private func pumpSpeaker() {
         guard let peripheral, let speaker else {
             outbox.removeAll()
@@ -123,7 +123,7 @@ final class BLEManager: NSObject, ObservableObject {
         if !browsing {
             central.stopScan()
         }
-        status = "已断开，ESP32 可以给队友用了"
+        status = "Disconnected. The ESP32 is free for a teammate to use"
     }
 
     func resume() {
@@ -156,7 +156,7 @@ final class BLEManager: NSObject, ObservableObject {
         startScan()
     }
 
-    // 打开"选择设备"页面时一直扫描，实时更新附近设备和信号强弱
+    // Scan continuously while the device picker is open to update nearby devices and signal strength.
     func startBrowsing() {
         browsing = true
         nearby.removeAll()
@@ -184,23 +184,23 @@ final class BLEManager: NSObject, ObservableObject {
         guard central.state == .poweredOn, !paused else { return }
         lostSince = lostSince ?? Date()
         if let chosenID {
-            // 系统里可能已经连着（例如 App 刚被系统恢复）；也可以不扫描直接按编号连接
+            // The system may already be connected (for example after app restoration); connect by ID without scanning.
             if let known = central.retrieveConnectedPeripherals(withServices: [serviceID])
                 .first(where: { $0.identifier == chosenID })
                 ?? central.retrievePeripherals(withIdentifiers: [chosenID]).first {
                 connect(known)
             }
-            status = "正在找 \(chosenName ?? NavAidBLE.deviceName)…（如果队友的手机连着它，要等对方点「断开」）"
+            status = "Looking for \(chosenName ?? NavAidBLE.deviceName)… (if a teammate's phone is connected to it, wait for them to tap Disconnect)"
         } else {
-            status = "正在搜索 ESP32…"
+            status = "Searching for ESP32…"
         }
-        // 同时扫描：找不到原来的编号时，还能按名字认出板子
+        // Scan concurrently so the board can still be identified by name if its original ID is unavailable.
         scan()
     }
 
     private func retryIfStuck() {
         guard !paused, !isReady, central.state == .poweredOn else { return }
-        // 已经连上、正在读取服务，不要打断
+        // Do not interrupt a connection that is already discovering services.
         if let peripheral, peripheral.state == .connected { return }
         if let peripheral {
             central.cancelPeripheralConnection(peripheral)
@@ -220,7 +220,7 @@ final class BLEManager: NSObject, ObservableObject {
     private func connect(_ target: CBPeripheral) {
         peripheral = target
         target.delegate = self
-        status = "正在连接 \(chosenName ?? target.name ?? NavAidBLE.deviceName)…"
+        status = "Connecting to \(chosenName ?? target.name ?? NavAidBLE.deviceName)…"
         central.connect(target, options: nil)
     }
 
@@ -260,13 +260,13 @@ extension BLEManager: CBCentralManagerDelegate {
             }
         case .poweredOff:
             setReady(false)
-            status = "蓝牙已关闭，请在设置里打开"
+            status = "Bluetooth is off. Turn it on in Settings"
         case .unauthorized:
-            status = "没有蓝牙权限：设置 > 隐私与安全性 > 蓝牙"
+            status = "Bluetooth permission denied: Settings > Privacy & Security > Bluetooth"
         case .unsupported:
-            status = "这台设备不支持蓝牙（模拟器不支持）"
+            status = "This device doesn't support Bluetooth (the simulator doesn't either)"
         default:
-            status = "蓝牙状态未知"
+            status = "Bluetooth state unknown"
         }
     }
 
@@ -299,26 +299,26 @@ extension BLEManager: CBCentralManagerDelegate {
         guard !paused, !isReady else { return }
         if let current = self.peripheral, current.state == .connected { return }
         if chosenID == nil {
-            // 还没选过：自动用第一块找到的（只有一块 ESP32 时不用手动选）
+            // If no board has been selected, automatically choose the first one found.
             choose(NearbyDevice(id: id, name: name, rssi: rssi))
         } else if id == chosenID {
             if let current = self.peripheral, current.identifier == id, current.state == .connecting { return }
             connect(peripheral)
         } else if name == chosenName,
                   let lostSince, Date().timeIntervalSince(lostSince) > Self.sameNameAfterSeconds {
-            // 一直找不到原来的编号，但有同名的板子：多半是同一块板子的蓝牙地址变了（例如重刷了固件）
+            // If the original ID is missing but a board with the same name is found, its Bluetooth address may have changed.
             choose(NearbyDevice(id: id, name: name, rssi: rssi))
         }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        status = "已连接，正在准备…"
+        status = "Connected, getting ready…"
         peripheral.discoverServices([serviceID])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         guard self.peripheral?.identifier == peripheral.identifier else { return }
-        status = "连接失败，重新搜索…"
+        status = "Connection failed, searching again…"
         self.peripheral = nil
         startScan()
     }
@@ -328,28 +328,28 @@ extension BLEManager: CBCentralManagerDelegate {
         didDisconnectPeripheral peripheral: CBPeripheral,
         error: Error?
     ) {
-        // 是我们自己断开的（换了设备 / 忘记设备），不用重连
+        // We initiated the disconnect (switching or forgetting a device), so do not reconnect.
         guard !paused, peripheral.identifier == chosenID, self.peripheral?.identifier == peripheral.identifier else { return }
         setReady(false)
-        // 没有错误是我们自己取消的（例如重试时取消还没连上的连接），不记
+        // No error means we cancelled the attempt ourselves (for example, before retrying); do not log it.
         if let error { onDisconnect?(Self.disconnectReason(error)) }
         lostSince = lostSince ?? Date()
-        status = "连接断开，等待 \(chosenName ?? NavAidBLE.deviceName) 回来…"
-        // 不设超时的连接请求：设备回到范围内时 iOS 会自动连上（App 在后台也可以）
+        status = "Connection lost, waiting for \(chosenName ?? NavAidBLE.deviceName) to come back…"
+        // Leave the connection request open so iOS reconnects when the device returns to range, even in the background.
         central.connect(peripheral, options: nil)
         scan()
     }
 
-    // 超时：板子突然没了信号，多半是重启、掉电或卡死。对方断开：板子自己关了连接，多半是固件 main() 出错退出
+    // Timeout usually means the board restarted, lost power, or froze; a remote disconnect may mean firmware main() exited.
     static func disconnectReason(_ error: Error) -> String {
         let code = (error as NSError).code
         switch (error as? CBError)?.code {
         case .connectionTimeout?:
-            return "ESP32 突然没信号，多半是板子重启、掉电或卡住（CBError \(code)）"
+            return "The ESP32 suddenly lost signal, most likely because the board restarted, lost power or froze (CBError \(code))"
         case .peripheralDisconnected?:
-            return "ESP32 主动断开，多半是固件程序出错退出（CBError \(code)）"
+            return "The ESP32 disconnected itself, most likely because the firmware crashed and exited (CBError \(code))"
         default:
-            return "\(error.localizedDescription)（错误码 \(code)）"
+            return "\(error.localizedDescription) (error code \(code))"
         }
     }
 }
@@ -357,7 +357,7 @@ extension BLEManager: CBCentralManagerDelegate {
 extension BLEManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let service = peripheral.services?.first(where: { $0.uuid == serviceID }) else {
-            status = "设备上没有导航服务，请检查 ESP32 固件"
+            status = "The device has no navigation service. Check the ESP32 firmware"
             return
         }
         peripheral.discoverCharacteristics([txID, audioID, videoID, rxID, speakerID], for: service)
@@ -381,10 +381,10 @@ extension BLEManager: CBPeripheralDelegate {
             }
         }
         if rx == nil {
-            status = "ESP32 缺少接收特征，请检查固件"
+            status = "The ESP32 is missing the receive characteristic. Check the firmware"
             return
         }
-        status = "已连接 \(chosenName ?? peripheral.name ?? NavAidBLE.deviceName)"
+        status = "Connected to \(chosenName ?? peripheral.name ?? NavAidBLE.deviceName)"
         hasSpeaker = speaker != nil
         setReady(true)
     }

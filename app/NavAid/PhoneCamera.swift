@@ -42,13 +42,13 @@ nonisolated final class PhoneCamera: NSObject, AVCaptureVideoDataOutputSampleBuf
 
         let output = AVCaptureVideoDataOutput()
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        // 识别比拍摄慢：来不及处理的画面直接丢掉，永远识别最新的一帧
+        // Detection can lag behind capture, so drop unprocessed frames and always analyze the latest one.
         output.alwaysDiscardsLateVideoFrames = true
         output.setSampleBufferDelegate(self, queue: queue)
         guard session.canAddOutput(output) else { throw CameraError.noCamera }
         session.addOutput(output)
         if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
-            connection.videoRotationAngle = 90  // 竖着拿手机
+            connection.videoRotationAngle = 90              // Hold the phone upright.
         }
     }
 
@@ -64,18 +64,17 @@ nonisolated final class PhoneCamera: NSObject, AVCaptureVideoDataOutputSampleBuf
     enum CameraError: LocalizedError {
         case noCamera
 
-        var errorDescription: String? { "找不到后置摄像头" }
+        var errorDescription: String? { "Rear camera not found" }
     }
 }
 
 final class PhoneCameraModel: ObservableObject {
     @Published private(set) var obstacles: [Obstacle] = []
-    @Published private(set) var stats = "正在打开摄像头…"
+    @Published private(set) var stats = "Opening camera…"
     @Published private(set) var message: String?
 
     let camera = PhoneCamera()
     private var lastResultTime: Date?
-    private var lastSentToESP32 = Date.distantPast
 
     init() {
         camera.onResult = { [weak self] result in
@@ -90,7 +89,7 @@ final class PhoneCameraModel: ObservableObject {
 
     func start() {
         if LocationProvider.isSimulator {
-            message = "模拟器没有摄像头，请在 iPhone 上测试"
+            message = "The simulator has no camera. Test on an iPhone"
             return
         }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -102,12 +101,12 @@ final class PhoneCameraModel: ObservableObject {
                     if granted {
                         self.camera.start()
                     } else {
-                        self.message = "没有摄像头权限：设置 > NavAid > 相机"
+                        self.message = "Camera permission denied: Settings > NavAid > Camera"
                     }
                 }
             }
         default:
-            message = "没有摄像头权限：设置 > NavAid > 相机"
+            message = "Camera permission denied: Settings > NavAid > Camera"
         }
     }
 
@@ -120,12 +119,7 @@ final class PhoneCameraModel: ObservableObject {
         let now = Date()
         let fps = lastResultTime.map { 1 / max(now.timeIntervalSince($0), 0.001) } ?? 0
         lastResultTime = now
-        stats = String(format: "每帧识别 %.0f 毫秒，约 %.0f 帧/秒", result.milliseconds, fps)
-        // 连着 ESP32 时也把结果发过去，但最多一秒一次，不占满蓝牙
-        if now.timeIntervalSince(lastSentToESP32) >= 1 {
-            lastSentToESP32 = now
-            Bridge.shared.sendObstaclesToDevice(result.obstacles)
-        }
+        stats = String(format: "Detection %.0f ms per frame, about %.0f fps", result.milliseconds, fps)
     }
 }
 
@@ -154,9 +148,9 @@ struct PhoneCameraView: View {
                     }
                 }
 
-                Section("看到的东西") {
+                Section("What it sees") {
                     if model.obstacles.isEmpty {
-                        Text("没有发现障碍物").foregroundStyle(.secondary)
+                        Text("No obstacles detected").foregroundStyle(.secondary)
                     }
                     ForEach(model.obstacles.prefix(6)) { obstacle in
                         LabeledContent(
@@ -166,11 +160,11 @@ struct PhoneCameraView: View {
                     }
                 }
             }
-            .navigationTitle("iPhone 摄像头识别")
+            .navigationTitle("iPhone Camera Detection")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
         }
@@ -185,7 +179,7 @@ private struct CameraPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.previewLayer.session = session
-        // 填满 3:4 的框，和识别用的画面一致，红框才能对齐
+        // Fill the 3:4 frame to match the analyzed image so detection boxes stay aligned.
         view.previewLayer.videoGravity = .resizeAspectFill
         return view
     }

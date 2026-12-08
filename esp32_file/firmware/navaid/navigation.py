@@ -1,4 +1,4 @@
-"""显示录音上传和 BLE 共用的导航结果。"""
+"""Display navigation results shared by recording uploads and BLE."""
 
 
 def print_navigation(result):

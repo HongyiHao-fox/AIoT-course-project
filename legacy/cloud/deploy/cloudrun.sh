@@ -1,7 +1,7 @@
 #!/bin/zsh
-# 把网站部署到 Google Cloud Run（在项目根目录或任意目录运行都可以）：
+# Deploy the web service to Google Cloud Run (run from the project root or any directory):
 #   ./deploy/cloudrun.sh
-# 第一次运行会生成 deploy/env.yaml（里面是 Google API Key 和设备密码，不会提交到 git）。
+# The first run creates deploy/env.yaml with the Google API key and device password; it is not committed to git.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -17,11 +17,11 @@ if [[ ! -f $ENV_FILE ]]; then
   echo "已生成 $ENV_FILE"
 fi
 
-# 打开需要的 Google 云服务（已经打开的不会重复收费）
+# Enable the required Google Cloud APIs (already-enabled APIs are not billed again).
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
 
-# --allow-unauthenticated：iPhone 不能用 Google 账号登录，所以靠设备密码（NAV_DEVICE_TOKEN）保护
-# --max-instances 1：目的地和路线保存在内存里，只开一个实例才不会丢
+# --allow-unauthenticated: the iPhone cannot sign in with a Google account, so protect access with NAV_DEVICE_TOKEN.
+# --max-instances 1: destinations and routes are stored in memory, so use one instance to avoid losing state.
 gcloud run deploy "$SERVICE" \
   --quiet \
   --source . \

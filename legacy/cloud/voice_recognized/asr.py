@@ -11,12 +11,12 @@ warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 from faster_whisper import WhisperModel
 
-# 可以用环境变量换模型，例如 WHISPER_MODEL=small（更快，但地名识别差一些）
+# Override the model with WHISPER_MODEL; for example, small is faster but may recognize place names less accurately.
 MODEL_NAME = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
 
 
 def has_mps():
-    """这台电脑能不能用苹果芯片的 GPU（MPS）"""
+    """Return whether this computer can use an Apple silicon GPU (MPS)."""
     import ctranslate2
 
     try:
@@ -26,7 +26,7 @@ def has_mps():
 
 
 def pick_device():
-    """自动选设备：NVIDIA 显卡（cuda）→ 苹果芯片（mps）→ CPU"""
+    """Select a device automatically: NVIDIA GPU (CUDA), Apple silicon (MPS), then CPU."""
     import ctranslate2
 
     if ctranslate2.get_cuda_device_count() > 0:
@@ -52,14 +52,14 @@ def load_model(device="auto"):
 
 
 def transcribe(model, audio_path, language=None):
-    """语音 -> 文字。language=None 表示自动检测（中英混说都可以）。"""
+    """Transcribe speech; language=None enables automatic language detection."""
     t0 = time.time()
     segments, info = model.transcribe(
         audio_path,
         beam_size=5,
         language=language,
-        vad_filter=True,  # 去掉开头结尾的静音
-        initial_prompt="Columbia University, Butler Library",  # 帮助识别地名
+        vad_filter=True,  # Remove silence from the beginning and end.
+        initial_prompt="Columbia University, Butler Library",  # Help recognize place names.
     )
     text = "".join(s.text for s in segments).strip()
     return {
