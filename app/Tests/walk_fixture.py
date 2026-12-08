@@ -1,21 +1,19 @@
 import argparse
 import json
 import math
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "server"))
-
-from fastapi.testclient import TestClient  # noqa: E402
-
-import app as cloud  # noqa: E402
-import nav_server  # noqa: E402
-
-# 和 App 的 FixFilter 一样：精度差于 65 米、旧于 10 秒、坐标无效的定位不用
+# Match the app's FixFilter: reject fixes worse than 65 m accuracy, older than 10 s, or with invalid coordinates.
 MAX_ACCURACY_M = 65
 MAX_AGE_S = 10
 ORIGIN = (40.8000, -73.9600)
+
+
+def haversine_m(a, b):
+    lat1, lng1 = map(math.radians, a)
+    lat2, lng2 = map(math.radians, b)
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    return 2 * 6371000.0 * math.asin(math.sqrt(h))
 
 
 def offset(point, north=0.0, east=0.0):
@@ -35,14 +33,14 @@ def leg(maneuver, instruction, start, end, notes=()):
         "maneuver": maneuver,
         "instruction": instruction,
         "notes": list(notes),
-        "distance_m": round(nav_server.haversine_m(start, end)),
+        "distance_m": round(haversine_m(start, end)),
         "start": {"latitude": start[0], "longitude": start[1]},
         "end": {"latitude": end[0], "longitude": end[1]},
         "polyline": [list(start), list(end)],
     }
 
 
-# 直行 100 米，连续两个左转（Google 给的文字完全一样），第二个左转后有楼梯，最后到达
+# Walk 100 m, make two consecutive left turns with identical Google text, take stairs after the second turn, then arrive.
 ROUTE = {
     "distance_m": 240,
     "duration": "180s",
@@ -55,7 +53,7 @@ ROUTE = {
 
 
 def events():
-    """每 2 秒一个 GPS（步行 1.4 米/秒，每次 2.8 米），第 1 秒设置目的地。"""
+    """Generate GPS fixes every 2 seconds at 1.4 m/s (2.8 m per fix); set the destination at 1 second."""
     out = []
     clock = [0.0]
 
@@ -97,30 +95,19 @@ def usable(event):
     return event["acc"] <= MAX_ACCURACY_M and event["age"] <= MAX_AGE_S
 
 
-def cloud_replies(timeline):
-    """把同一条轨迹发给云端（server/app.py，假的 Google），记下每一步回给 App 的消息。"""
-    nav_server.search_place = lambda query, origin, api_key, language=None: dict(PLACE)
-    nav_server.walk_route = lambda origin, destination, api_key, language=None: ROUTE
-    client = TestClient(cloud.create_app(cloud.CloudState("dummy-key")))
+def mark_usable(timeline):
+    # Independently validate each fix here and compare the result with the app's FixFilter.
     for event in timeline:
-        if event["kind"] == "dest":
-            message = {"t": "dest_text", "text": event["text"]}
-        elif usable(event):
-            message = {"t": "gps", "lat": event["lat"], "lng": event["lng"], "acc": event["acc"]}
-        else:
-            event["cloud"] = None
-            continue
-        response = client.post("/api/device/message", json=message)
-        response.raise_for_status()
-        event["cloud"] = response.json()["to_device"]
+        if event["kind"] == "gps":
+            event["usable"] = usable(event)
     return timeline
 
 
 def main():
-    parser = argparse.ArgumentParser(description="生成步行测试轨迹，以及云端对它的回复")
+    parser = argparse.ArgumentParser(description="生成步行测试轨迹（假的 Google 地点和路线）")
     parser.add_argument("output")
     args = parser.parse_args()
-    fixture = {"place": PLACE, "route": ROUTE, "events": cloud_replies(events())}
+    fixture = {"place": PLACE, "route": ROUTE, "events": mark_usable(events())}
     Path(args.output).write_text(json.dumps(fixture, ensure_ascii=False, indent=1))
 
 

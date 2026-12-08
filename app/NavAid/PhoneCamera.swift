@@ -42,13 +42,13 @@ nonisolated final class PhoneCamera: NSObject, AVCaptureVideoDataOutputSampleBuf
 
         let output = AVCaptureVideoDataOutput()
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        // 识别比拍摄慢：来不及处理的画面直接丢掉，永远识别最新的一帧
+        // Detection can lag behind capture, so drop unprocessed frames and always analyze the latest one.
         output.alwaysDiscardsLateVideoFrames = true
         output.setSampleBufferDelegate(self, queue: queue)
         guard session.canAddOutput(output) else { throw CameraError.noCamera }
         session.addOutput(output)
         if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
-            connection.videoRotationAngle = 90  // 竖着拿手机
+            connection.videoRotationAngle = 90              // Hold the phone upright.
         }
     }
 
@@ -75,7 +75,6 @@ final class PhoneCameraModel: ObservableObject {
 
     let camera = PhoneCamera()
     private var lastResultTime: Date?
-    private var lastSentToESP32 = Date.distantPast
 
     init() {
         camera.onResult = { [weak self] result in
@@ -121,11 +120,6 @@ final class PhoneCameraModel: ObservableObject {
         let fps = lastResultTime.map { 1 / max(now.timeIntervalSince($0), 0.001) } ?? 0
         lastResultTime = now
         stats = String(format: "Detection %.0f ms per frame, about %.0f fps", result.milliseconds, fps)
-        // 连着 ESP32 时也把结果发过去，但最多一秒一次，不占满蓝牙
-        if now.timeIntervalSince(lastSentToESP32) >= 1 {
-            lastSentToESP32 = now
-            Bridge.shared.sendObstaclesToDevice(result.obstacles)
-        }
     }
 }
 
@@ -185,7 +179,7 @@ private struct CameraPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.previewLayer.session = session
-        // 填满 3:4 的框，和识别用的画面一致，红框才能对齐
+        // Fill the 3:4 frame to match the analyzed image so detection boxes stay aligned.
         view.previewLayer.videoGravity = .resizeAspectFill
         return view
     }

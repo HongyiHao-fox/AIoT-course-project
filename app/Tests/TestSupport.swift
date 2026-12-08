@@ -1,10 +1,10 @@
 import Foundation
 
-// 测试用的小工具：断言、离散事件模拟时钟、假的 Google、模拟的 BLE 链路和轨迹输出
+// Test utilities: assertions, a discrete-event clock, mock Google responses, a simulated BLE link, and trace output.
 
 var passed = 0
 var failures: [String] = []
-// 所有测试里真正送进 TTS 的句子（场景 5 检查里面没有中文）
+// Sentences actually passed to TTS; Scenario 5 checks that they contain no Chinese.
 var spokenTexts: [String] = []
 
 func check(_ condition: Bool, _ message: String, line: Int = #line) {
@@ -33,7 +33,7 @@ func containsCJK(_ text: String) -> Bool {
     text.unicodeScalars.contains { (0x3000...0x9FFF).contains($0.value) || (0xFF00...0xFFEF).contains($0.value) }
 }
 
-// 平面上偏移若干米
+// Offset a point by a given distance on a plane.
 func offset(_ point: LatLng, north: Double = 0, east: Double = 0) -> LatLng {
     LatLng(
         lat: point.lat + north / 111_320,
@@ -70,7 +70,7 @@ final class FakeMaps: MapsService {
     }
 }
 
-// 离散事件模拟：按时间顺序执行登记的动作
+// Discrete-event simulation that executes scheduled actions in time order.
 final class Sim {
     private(set) var now: TimeInterval = 0
     private var events: [(time: TimeInterval, order: Int, action: () -> Void)] = []
@@ -96,8 +96,8 @@ final class Sim {
     }
 }
 
-// 假的语音合成：PCM 里放的是文字本身（以 0 结尾，重复填满），ESP32 那边的回放测试能认出是哪一句。
-// 时长按每个字符 0.07 秒估算，和真实英文语速差不多
+// Fake speech synthesis stores the text in the PCM (null-terminated and repeated) so ESP32 replay tests can identify each sentence.
+// Estimate duration at 0.07 seconds per character, close to a natural English speaking rate.
 enum FakeTTS {
     static let secondsPerCharacter = 0.07
     static let bytesPerSecond = 16_000.0
@@ -114,8 +114,8 @@ enum FakeTTS {
     }
 }
 
-// 模拟 iPhone → ESP32 的 BLE：SPEAKER 每 11.4 ms 写一包 182 字节（约 16 KB/s），
-// RX 消息带确认，比语音数据晚到（写请求要等连接事件）。所有到达 ESP32 的东西按到达时间记进轨迹
+// Simulate iPhone-to-ESP32 BLE: write 182-byte SPEAKER packets every 11.4 ms (about 16 KB/s).
+// RX messages are acknowledged and arrive after speech data because writes wait for connection events; record all arrivals in order.
 final class SimLink: SpeakerLink {
     let sim: Sim
     var onClipSent: ((UInt16) -> Void)?
@@ -160,7 +160,7 @@ final class SimLink: SpeakerLink {
         outbox.abort(id: id)
     }
 
-    // 这一句的每个字节都交给蓝牙了
+    // Bluetooth accepted every byte of this sentence.
     func fullySent(_ id: UInt16) -> Bool {
         offsets[id] != nil && offsets[id] == sizes[id]
     }
@@ -186,7 +186,7 @@ final class SimLink: SpeakerLink {
         }
     }
 
-    // ESP32 那边的事件（紧急告警），回放时用
+    // ESP32-side events (such as emergency alerts), used during replay.
     func boardEvent(at time: TimeInterval, _ event: [String: Any]) {
         record(time, event)
     }
@@ -214,7 +214,7 @@ final class SimLink: SpeakerLink {
     private func tick() {
         pumping = false
         guard connected, holdUntil == nil, let upcoming = outbox.upcoming else { return }
-        // 和 BLEManager 一样：最后一包之前问一次，过期的句子被截断
+        // Match BLEManager: check before the final packet and truncate expired sentences.
         if upcoming.last, clipMayFinish?(upcoming.id) == false, outbox.upcoming?.id != upcoming.id {
             pump()
             return
@@ -233,7 +233,7 @@ final class SimLink: SpeakerLink {
         records.append((time, order, record))
     }
 
-    // 写成 JSON 行：第一行是期望听到的内容，后面按到达 ESP32 的时间排序
+    // Write JSON lines: the first line contains expected speech; remaining events are ordered by ESP32 arrival time.
     func writeTrace(_ name: String, expect: [String: Any], to directory: URL?) {
         guard let directory else { return }
         var lines = [expect.merging(["op": "expect"]) { $1 }]
@@ -247,7 +247,7 @@ final class SimLink: SpeakerLink {
     }
 }
 
-// 把 SpeechCenter 接到模拟时钟、假的 TTS、模拟 BLE 和假的 iPhone 播放上，记录谁在什么时候说了什么
+// Connect SpeechCenter to a simulated clock, fake TTS, simulated BLE, and fake iPhone playback; record who said what and when.
 final class VoiceRig {
     let sim = Sim()
     let link: SimLink
@@ -279,7 +279,7 @@ final class VoiceRig {
         center.phone.stop = { [unowned self] in
             if let current = self.phoneSaid.last { self.phoneStopped.append((self.sim.now, current.text)) }
         }
-        // 和 Bridge 一样：连上以后先发 hello
+        // Match Bridge: send hello after connecting.
         link.sendRX(["t": "hello", "v": 2])
     }
 

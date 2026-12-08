@@ -13,7 +13,7 @@ DOUT_PIN = 47
 I2S_BUFFER_SIZE = 4096
 READ_SIZE = 2048
 
-# 这版 CAMERA 固件重新打开 I2S1 时，TX 的字节序和位序会变化。
+# In this CAMERA firmware version, reopening I2S1 changes TX byte and bit order.
 _LEGACY_S3_CAMERA = (sys.platform == "esp32" and os.uname().machine == "CAMERA with ESP32S3"
                      and os.uname().release == "1.21.0")
 _S3_I2S1_TX_CONF = 0x6002D024
@@ -28,7 +28,7 @@ def _set_s3_pcm_order():
     conf = mem32[_S3_I2S1_TX_CONF]
     wrong_order = _TX_BIG_ENDIAN | _TX_LSB_FIRST
     if conf & wrong_order:
-        # 内存里是小端 PCM，I2S 线上先发最高位。更新后等待 TX 时钟域确认。
+        # PCM is little-endian in memory, while I2S transmits the most significant bit first; wait for TX clock-domain confirmation after updating.
         mem32[_S3_I2S1_TX_CONF] = (conf & ~wrong_order) | _TX_UPDATE
         started = time.ticks_ms()
         while mem32[_S3_I2S1_TX_CONF] & _TX_UPDATE:
@@ -55,28 +55,28 @@ def _drain_ms(rate, channels):
     return 1000 * I2S_BUFFER_SIZE // (rate * channels * 2) + 200
 
 
-VISUAL = 1  # 片段号高 2 位的类别：0 路线，1 视觉提醒（只有回过 hello v2 的 App 才这样编号）
-VISUAL_MAX_WAIT_MS = 2500  # 视觉提醒收到后这么久还没开始播就丢掉，不补播过时的画面
+VISUAL = 1  # High 2 bits of clip ID: 0 route, 1 visual alert (for apps that replied with hello v2).
+VISUAL_MAX_WAIT_MS = 2500  # Drop a visual alert if playback has not started within this interval.
 MAX_EVENTS = 16
 
 
 class RouteSpeaker:
-    """主循环每轮送至多 20 ms PCM；等待 DMA 排空时继续处理 BLE 和按键。
+    """Write at most 20 ms of PCM per main-loop iteration; continue handling BLE and buttons while DMA drains.
 
-    路线语音插到还没开始播的视觉提醒前面。紧急告警或录音打断时，视觉提醒丢掉，
-    路线语音留着、之后从句首重播；手机取消的片段不播。"""
+    Route speech moves ahead of visual alerts that have not started. Emergency alerts or recording discard visual alerts,
+    while route speech is retained and replayed from the beginning; clips cancelled by the phone are not played."""
 
     def __init__(self):
         self.stream = None
-        self.queue = []  # [片段号, 采样率, pcm, 类别, 收到的时间]
+        self.queue = []  # [clip ID, sample rate, PCM, category, received time]
         self.output = None
         self.offset = 0
         self.drain_until = None
-        self.playing = None  # 已经开始输出的队首片段号
-        self.events = []  # 要告诉手机的 (片段号, "play" | "done" | "drop")
+        self.playing = None  # Clip ID at the queue head that has started playing.
+        self.events = []  # Events to report to the phone: (clip ID, "play" | "done" | "drop").
 
     def pause(self):
-        # 当前片段仍在队首，之后从句首重播。
+        # The current clip remains at the queue head and will replay from its beginning.
         if self.output is not None:
             self.output.deinit()
             self.output = None
@@ -85,7 +85,7 @@ class RouteSpeaker:
         self.playing = None
 
     def interrupt(self):
-        """紧急告警或录音：停止输出，丢掉视觉提醒，路线语音之后从句首重播。"""
+        """Stop output for an emergency alert or recording; discard visual alerts and replay route speech from the beginning."""
         self.pause()
         kept = []
         for clip in self.queue:
@@ -230,7 +230,7 @@ def read_wav_format(wav):
 
 
 def wav_playback(path):
-    """逐块播放本地 WAV。每次 yield 后主循环可以继续处理传感器和 BLE。"""
+    """Play a local WAV in chunks, yielding so the main loop can handle sensors and BLE."""
     with open(path, "rb") as wav:
         channels, rate, remaining = read_wav_format(wav)
         print("Playing", path, "at", rate, "Hz,", channels, "channel(s)")

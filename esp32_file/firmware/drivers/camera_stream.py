@@ -1,4 +1,4 @@
-"""采集 Freenove ESP32-S3 CAM 的 GC0308 RGB565 画面并通过 NavAid BLE 发送。"""
+"""Capture GC0308 RGB565 frames on the Freenove ESP32-S3 CAM and send them over NavAid BLE."""
 
 import time
 
@@ -8,7 +8,7 @@ FRAME_BYTES = WIDTH * HEIGHT * 2
 
 
 def configure_camera(camera):
-    """按 Freenove ESP32-S3 CAM 的引脚初始化 GC0308。"""
+    """Initialize the GC0308 using the Freenove ESP32-S3 CAM pin mapping."""
     camera.deinit()
     camera.configure(
         pin_pwdn=-1,
@@ -50,7 +50,7 @@ def _read_frame(camera):
 
 
 def capture_frame():
-    """采集一张 160 × 120 RGB565 画面，返回 38,400 字节。"""
+    """Capture a 160 × 120 RGB565 frame and return 38,400 bytes."""
     import camera
 
     try:
@@ -61,7 +61,7 @@ def capture_frame():
 
 
 class BLEVideoStream:
-    """主循环每次轮询最多发送一个分包，留出时间处理按键和 UART。"""
+    """Send at most one packet per main-loop poll, leaving time to handle buttons and UART."""
 
     def __init__(self, nav):
         self.nav = nav
@@ -83,7 +83,7 @@ class BLEVideoStream:
             camera.deinit()
 
     def poll(self):
-        """已连接时连续采集。整帧的最后一个分包提交给 BLE 后返回 True。"""
+        """Capture continuously while connected; return True after the final packet of a frame is submitted to BLE."""
         if self.session != self.nav.session or self.nav.conn is None:
             self.close()
             self.session = self.nav.session
@@ -108,7 +108,7 @@ class BLEVideoStream:
             )
         except (OSError, MemoryError, ImportError) as error:
             if self.frame is not None and self.retries < 3:
-                # BLE 队列暂满时保留偏移，稍后重试同一包。
+                # Keep the offset and retry the same packet later if the BLE queue is temporarily full.
                 self.retries += 1
                 self.retry_at = time.ticks_add(now, 50)
             else:

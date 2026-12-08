@@ -7,7 +7,7 @@ def test_board_self_test():
 
 
 def test_cut_after_all_sent_bytes_arrived():
-    # 手机停发时已发出的字节先到，截断位置后到：收到截断位置时这一句马上结束，下一句照常解析
+    # Bytes already sent arrive before the cutoff marker; when it arrives, end this clip immediately and parse the next normally.
     cut = clip_bytes(9, "Bicycle ahead.")
     stream = SpeakerStream()
     stream.incoming.extend(cut[:300])
@@ -23,7 +23,7 @@ def test_cut_after_all_sent_bytes_arrived():
 
 
 def test_cut_inside_one_write_with_next_clip():
-    # 一次写入里既有被截断那一句的尾巴，又有下一句
+    # One write contains both the truncated clip's tail and the next clip.
     first = clip_bytes(16389, "Car ahead.")
     second = clip_bytes(6, "Turn right.")
     stream = SpeakerStream()

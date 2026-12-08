@@ -1,4 +1,4 @@
-"""ESP32-S3 开机入口。通过 NavAid BLE 发送画面、录音和超声波距离，轮询 LD2451。"""
+"""ESP32-S3 startup entry point. Sends images, recordings, and ultrasonic distances over NavAid BLE and polls LD2451."""
 
 import os
 import time
@@ -19,9 +19,9 @@ BUTTON_DEBOUNCE_MS = 35
 RECORD_SECONDS = 5
 MIC_CHANNEL = "left"
 WAV_PATH = "/recording.wav"
-ULTRASONIC_INTERVAL_MS = 500  # BLE 仍每 500 ms 轮流上报一只探头。
+ULTRASONIC_INTERVAL_MS = 500  # BLE continues reporting one sensor every 500 ms, alternating between them.
 VIDEO_CHUNKS_PER_LOOP = 2
-DISTANCE_TX_GUARD_MS = 30  # 测距消息到期前，暂停提交视频包，让 BLE 发送队列排空。
+DISTANCE_TX_GUARD_MS = 30  # Stop submitting video packets before a range update is due so the BLE transmit queue can drain.
 EMERGENCY_WAV_PATH = "/emergency_warning.wav"
 NEAR_CM = 30
 CAUTION_CM = 80
@@ -41,7 +41,7 @@ def _send_recording(nav, request_id, session, should_stop):
     if os.stat(WAV_PATH)[6] != 44 + pcm_bytes:
         raise OSError("录音文件长度不符")
     with open(WAV_PATH, "rb") as wav:
-        wav.seek(44)  # record_wav() 写入的固定 PCM WAV 文件头。
+        wav.seek(44)          # Fixed PCM WAV header written by record_wav().
         nav.send_json({
             "t": "audio_start", "id": request_id, "rate": RATE, "bits": 16,
             "ch": 1, "bytes": pcm_bytes,
@@ -72,10 +72,10 @@ def _record_and_send(nav, request_id, session, source, recording_interrupted, sh
 
 
 def _want_recording(nav, pressed, audio_running, emergency_busy):
-    """允许录音时返回触发来源，供预热结束时回复 App。"""
+    """Return the recording trigger source so the app can be notified when warmup finishes."""
     requested = nav.record_pending
     nav.record_pending = False
-    # 正在录音或发送录音时音频线程占着 TX，不回复；App 等不到回复会自己提示
+    # The audio thread owns TX while recording or sending audio, so it cannot reply; the app reports the timeout.
     if not (pressed or requested) or audio_running:
         return False
     if emergency_busy:
@@ -100,7 +100,7 @@ def _send_record_state(nav, state, **fields):
 
 
 def _report_to_phone(nav, speaker, emergency_on, reported):
-    """回复 hello，报告语音播放进度和紧急告警（只发给回过 hello v2 的 App）。返回已报告的告警状态。"""
+    """Reply to hello and report speech playback and emergency alerts to apps that replied with hello v2."""
     speech = nav.speech
     if nav.conn is None or speech is None:
         return reported
@@ -179,7 +179,7 @@ def main():
             now = time.ticks_ms()
             reports = read_reports(uart, parser)
             if reports:
-                # 一批 UART 数据可包含数帧，任意一帧紧急就抢占语音。
+                # A UART batch may contain multiple frames; any emergency frame preempts speech.
                 radar_level = -1
                 for report in reports:
                     if risk_model is None:
@@ -209,7 +209,7 @@ def main():
             urgent = max(radar_level, ultra_level) == 2
             if urgent and not emergency_latched and emergency_playback is None:
                 cancel_recording = True
-                speaker.interrupt()  # 路线语音解除危险后从被打断的句首重播，视觉提醒丢掉。
+                speaker.interrupt()                  # After the hazard clears, replay interrupted route speech from its beginning and discard visual alerts.
                 video.close()
                 print("紧急危险，雷达等级", radar_level, "超声波 cm", ultrasonic_readings)
                 emergency_playback = wav_playback(EMERGENCY_WAV_PATH)
@@ -259,7 +259,7 @@ def main():
                         print("超声波 BLE 发送失败", report_index + 1, error)
                     report_index = 1 - report_index
 
-            # 首次写入即可暂停视频；完整语音的解析、排队和播放均在主循环。
+            # The first write pauses video; parsing, queueing, and playback of complete clips happen in the main loop.
             if nav.speech is not None and nav.speech.incoming and video.camera is not None:
                 video.close()
             speech_busy = speaker.poll(nav.speech, audio_running or emergency_busy)

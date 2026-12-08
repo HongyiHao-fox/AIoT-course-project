@@ -4,8 +4,6 @@
 <dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Uses Bluetooth to connect to the navigation device (ESP32), receive GPS and audio recordings, and send navigation instructions back to it.</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connects to a navigation server on your local network (for testing).</string>
 	<key>NSCameraUsageDescription</key>
 	<string>In Test Mode, uses the iPhone camera to detect obstacles ahead, such as pedestrians and vehicles, in real time.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
@@ -22,11 +20,5 @@
 		<string>bluetooth-central</string>
 		<string>location</string>
 	</array>
-	<!-- 测试时服务器在电脑上，用的是 http。服务器换成 https 后可以删掉这一段 -->
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-	</dict>
 </dict>
 </plist>

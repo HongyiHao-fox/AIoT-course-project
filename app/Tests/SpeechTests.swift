@@ -17,7 +17,7 @@ func startTrip(_ rig: VoiceRig, trip: String = "T1", name: String = "Butler Libr
     rig.center.handle(navMessage(trip, step: 0, now: "Head north on Broadway", inM: 150, left: 300))
 }
 
-// 在 time 秒处理完一帧（画面在 0.2 秒前收齐）
+// Process a frame at time seconds; the frame was received 0.2 seconds earlier.
 func frameAt(_ rig: VoiceRig, _ time: Double, _ sightings: [Sighting]) -> String? {
     rig.run(until: time)
     return rig.center.frame(sightings, capturedAt: time - 0.2)
@@ -120,7 +120,7 @@ func speechTests(traces: URL?) {
     section("场景 4：BLE 在半句时断开再重连；中途换目的地")
     let net = VoiceRig()
     startTrip(net)
-    // ESP32 报告前两句播完的时间取自固件回放（esp32_file/tests/test_traces.py）
+    // The ESP32 playback times for the first two sentences come from firmware replay (esp32_file/tests/test_traces.py).
     net.run(until: 7.85)
     let firstTwo = net.link.clipsStarted.prefix(2).map(\.id)
     expectEqual(firstTwo.count, 2, "概况和第一步都发出去了")

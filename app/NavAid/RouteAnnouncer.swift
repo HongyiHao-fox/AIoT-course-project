@@ -1,17 +1,17 @@
 import Foundation
 
-// 导航消息每 2 秒来一条，这里只挑出需要说出来的英文句子。
-// 按 行程（trip）、路线（route，偏航重算会换）、步骤（step）去重：
-// 原地不动、重复的 GPS、路口附近的漂移都不会重复播报；两个连着的左转是两个不同的步骤，各说各的
+// Navigation messages arrive every 2 seconds; select only the English sentences that should be spoken.
+// Deduplicate by trip, route (changes after off-route recalculation), and step.
+// Stationary GPS fixes and drift near intersections do not repeat announcements; distinct consecutive turns are both announced.
 struct RouteAnnouncer {
     struct Phrase: Equatable {
         let text: String
         let scope: SpeechScope
     }
 
-    // 离下一个转弯这么近（米）时提前提醒一次
+    // Announce once when this close to the next turn, in meters.
     static let remindMeters = 20
-    // 步行速度约 80 米/分钟
+    // Assumed walking speed: about 80 meters per minute.
     static let metersPerMinute = 80.0
     static let endedMemory = 20
 
@@ -25,12 +25,8 @@ struct RouteAnnouncer {
     private var reminded: Int?
     private var waitingSpoken = false
     private var problemsSpoken: Set<String> = []
-    // 旧版云端的消息没有 trip / route / step：按目的地回复和指令文字来分
-    private var legacyTrips = 0
-    private var legacyStep = 0
-    private var legacyText: String?
 
-    // 路线已经就绪、还没到达的行程：这时才做视觉提醒
+    // Only issue visual alerts while a route is ready and the trip has not arrived.
     var navigatingTrip: String? {
         route != nil && !arrived ? trip : nil
     }
@@ -55,7 +51,7 @@ struct RouteAnnouncer {
         }
     }
 
-    // 用户结束导航
+    // The user ended navigation.
     mutating func end() -> [Phrase] {
         guard let id = trip else { return [] }
         finish(id)
@@ -66,7 +62,7 @@ struct RouteAnnouncer {
         if status == "not_understood" {
             return [Phrase(text: "Sorry, I didn’t catch that. Please say it again.", scope: .always)]
         }
-        guard let id = adopt(message, newTrip: true) else { return [] }
+        guard let id = adopt(message) else { return [] }
         switch status {
         case "ok":
             if route == nil && !arrived {
@@ -88,7 +84,7 @@ struct RouteAnnouncer {
     private mutating func nav(_ status: String, _ message: [String: Any]) -> [Phrase] {
         switch status {
         case "no_destination":
-            // 导航那边没有目的地了（例如云端重启）：不再提醒，也不说话
+            // No destination remains; stop alerts and speech.
             if let id = trip, message["trip"] == nil { finish(id) }
             return []
         case "ok", "arrived", "route_not_found", "place_not_found", "waiting_for_gps":
@@ -96,7 +92,7 @@ struct RouteAnnouncer {
         default:
             return []
         }
-        guard let id = adopt(message, newTrip: false), !arrived else { return [] }
+        guard let id = adopt(message), !arrived else { return [] }
         switch status {
         case "ok":
             return progress(id, message)
@@ -114,7 +110,7 @@ struct RouteAnnouncer {
     private mutating func progress(_ id: String, _ message: [String: Any]) -> [Phrase] {
         let now = message["now"] as? String ?? ""
         let routeID = (message["route"] as? NSNumber)?.intValue ?? 0
-        let stepID = (message["step"] as? NSNumber)?.intValue ?? legacyStepID(now)
+        guard let stepID = (message["step"] as? NSNumber)?.intValue else { return [] }
         let inM = (message["in_m"] as? NSNumber)?.intValue ?? 0
         var phrases: [Phrase] = []
         var prefix = ""
@@ -131,7 +127,7 @@ struct RouteAnnouncer {
             }
         }
 
-        // 同一条路线里步骤只会往前走，编号变小的是迟到的旧消息
+        // Steps only advance within a route, so a lower step number is a stale message.
         if let current = step, stepID < current { return phrases }
         if step != stepID {
             step = stepID
@@ -159,17 +155,10 @@ struct RouteAnnouncer {
         return [Phrase(text: text, scope: .trip(id))]
     }
 
-    // 这条消息属于哪个行程。结束或被换掉的行程返回 nil（迟到的旧消息不播）
-    private mutating func adopt(_ message: [String: Any], newTrip: Bool) -> String? {
-        let id: String
-        if let given = message["trip"] {
-            id = "\(given)"
-        } else if newTrip || trip == nil {
-            legacyTrips += 1
-            id = "legacy-\(legacyTrips)"
-        } else {
-            return trip
-        }
+    // Return the trip ID, or nil if missing, ended, or replaced; stale messages are not announced.
+    private mutating func adopt(_ message: [String: Any]) -> String? {
+        guard let given = message["trip"] else { return nil }
+        let id = "\(given)"
         if ended.contains(id) { return nil }
         if id != trip {
             if let old = trip { finish(old) }
@@ -190,25 +179,16 @@ struct RouteAnnouncer {
         reminded = nil
         waitingSpoken = false
         problemsSpoken = []
-        legacyText = nil
     }
 
-    private mutating func legacyStepID(_ now: String) -> Int {
-        if now != legacyText {
-            legacyText = now
-            legacyStep += 1
-        }
-        return legacyStep
-    }
-
-    // MARK: - 英文句子
+    // MARK: - English sentences
 
     static func overview(_ name: String?, leftM: Int) -> String {
         let target = name.map { "Route to \($0)" } ?? "Route ready"
         return "\(target): \(distanceText(leftM)), \(durationText(leftM))."
     }
 
-    // 一小时以内说分钟；再长说小时，分钟按 5 分钟取整（about 2 hours 10 minutes）
+    // Durations under an hour use minutes; longer durations use hours and round minutes to 5-minute increments.
     static func durationText(_ meters: Int) -> String {
         let minutes = max(1, Int((Double(meters) / metersPerMinute).rounded()))
         guard minutes >= 60 else { return minutes == 1 ? "about 1 minute" : "about \(minutes) minutes" }
@@ -217,7 +197,7 @@ struct RouteAnnouncer {
         return rounded % 60 == 0 ? "about \(hours)" : "about \(hours) \(rounded % 60) minutes"
     }
 
-    // 100 米以内按 5 米取整，1 公里以内按 10 米，再远用公里
+    // Round distances under 100 m to 5 m, under 1 km to 10 m, and longer distances to kilometers.
     static func distanceText(_ meters: Int) -> String {
         let unit = meters < 100 ? 5 : 10
         let rounded = max(unit, Int((Double(meters) / Double(unit)).rounded()) * unit)
@@ -241,7 +221,7 @@ struct RouteAnnouncer {
         return " " + sentence(note)
     }
 
-    // Google 的英文指令以动词开头（Turn left onto Broadway）：放到 "In 20 meters, " 后面要小写
+    // Google directions start with a capitalized verb; lowercase them after the "In 20 meters, " prefix.
     private static let verbs: Set<String> = [
         "turn", "head", "continue", "slight", "sharp", "keep", "take", "walk", "cross", "make",
         "go", "enter", "exit", "use", "follow", "merge", "proceed", "bear", "at", "pass", "u-turn",

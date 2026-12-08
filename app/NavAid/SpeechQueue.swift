@@ -1,12 +1,12 @@
 import Foundation
 
-// 两类播报：路线（转弯、到达、出错提示、测试朗读）优先于视觉提醒（YOLO）
+// Route speech (turns, arrival, errors, and test playback) takes priority over YOLO visual alerts.
 enum SpeechKind: UInt16 {
     case route = 0
     case visual = 1
 }
 
-// 一句话在什么导航状态下还有用，判断见 RouteAnnouncer.isCurrent
+// See RouteAnnouncer.isCurrent for when a sentence remains valid for the current navigation state.
 enum SpeechScope: Equatable {
     case always
     case trip(String)
@@ -24,7 +24,7 @@ struct Announcement {
     let expires: TimeInterval?
 }
 
-// 路线语音排在所有视觉提醒前面；同类先来先说
+// Route speech precedes all visual alerts; items of the same class are spoken FIFO.
 struct AnnouncementQueue {
     static let limit = 6
 
@@ -38,13 +38,13 @@ struct AnnouncementQueue {
         } else {
             items.append(item)
         }
-        // 积压太多：先丢最旧的视觉提醒
+        // If the queue is too large, discard the oldest visual alert first.
         while items.count > Self.limit {
             items.remove(at: items.firstIndex(where: { $0.kind == .visual }) ?? 0)
         }
     }
 
-    // 被打断、仍然有效的一句放回同类的最前面
+    // Put interrupted but still valid speech back at the front of its class.
     mutating func pushFront(_ item: Announcement) {
         if item.kind == .route {
             items.insert(item, at: 0)
@@ -61,7 +61,7 @@ struct AnnouncementQueue {
         return nil
     }
 
-    // 去掉 keep 返回 false 的，返回被去掉的
+    // Remove and return items for which keep returns false.
     mutating func prune(keeping keep: (Announcement) -> Bool) -> [Announcement] {
         let removed = items.filter { !keep($0) }
         if !removed.isEmpty { items.removeAll { !keep($0) } }
@@ -73,12 +73,12 @@ struct AnnouncementQueue {
     }
 }
 
-// iPhone 自己说：一次一句。过期的不开口；已经开口的只在导航状态变了（换路线、换目的地、结束）时停，
-// 时间上到期的让它说完，免得半句被掐断
+// The iPhone speaks one sentence at a time. Do not start expired items; stop active speech only when navigation state changes.
+// Let speech that expires by time finish to avoid cutting off a sentence.
 final class PhoneVoice {
     var isValid: (Announcement) -> Bool = { _ in true }
     var isInScope: (Announcement) -> Bool = { _ in true }
-    // 第二个参数是这次开口的编号，说完或被停下时用 finished(token:) 报回来
+    // The token identifies this utterance and is returned through finished(token:) when it ends or is stopped.
     var start: (Announcement, Int) -> Void = { _, _ in }
     var stop: () -> Void = {}
     var log: (String) -> Void = { _ in }
@@ -90,7 +90,7 @@ final class PhoneVoice {
 
     func enqueue(_ item: Announcement) {
         queue.push(item)
-        // 路线语音来了：正在说的视觉提醒先停下，之后（如果还有效）再说
+        // Stop an active visual alert when route speech arrives; resume it later if it is still valid.
         if item.kind == .route, let current = speaking, current.kind == .visual {
             speaking = nil
             queue.push(current)
@@ -109,14 +109,14 @@ final class PhoneVoice {
         next()
     }
 
-    // 一句说完或被停下。编号对不上的是之前停下的那一次（同一句重说时编号不同）
+    // Called when speech finishes or stops; mismatched tokens belong to an earlier utterance.
     func finished(token: Int) {
         guard speaking != nil, token == self.token else { return }
         speaking = nil
         next()
     }
 
-    // ESP32 紧急告警时 iPhone 也停下；被打断的路线语音之后重说，视觉提醒不补
+    // Stop iPhone speech during an ESP32 emergency; resume interrupted route speech later, but do not replay visual alerts.
     func hold(_ on: Bool) {
         guard on != held else { return }
         held = on
@@ -146,26 +146,26 @@ enum ClipAbort: Equatable {
     case partial(Int)
 }
 
-// 发语音给 ESP32 的蓝牙连接（App 里是 BLEManager，测试里是假的）
+// Bluetooth link for sending speech to the ESP32 (BLEManager in the app, a fake in tests).
 protocol SpeakerLink: AnyObject {
     var speechReady: Bool { get }
-    // 固件回过 hello v2：支持 speech_cancel 和播放事件
+    // Firmware replied with hello v2 and supports speech_cancel and playback events.
     var canAbortClips: Bool { get }
     func sendClip(id: UInt16, stream: Data)
     func abortClip(id: UInt16) -> ClipAbort
-    // holdAudio：这条 RX 消息被确认之前不再发语音数据，保证 ESP32 先知道在哪里截断
+    // holdAudio prevents further speech data until the RX message is acknowledged, so the ESP32 knows where to truncate.
     func sendSpeechCommand(_ message: [String: Any], holdAudio: Bool)
 }
 
-// ESP32 扬声器的发送队列：一次合成、发送一句。
-// 句子过期了就丢掉；正在发的停发并告诉 ESP32 在哪里截断；已经发完的让 ESP32 取消
+// ESP32 speaker send queue: synthesize and send one sentence at a time.
+// Drop expired sentences, truncate in-flight ones and notify the ESP32, and cancel sentences already sent.
 final class DeviceVoice {
     static let boardMemory = 8
 
     weak var link: SpeakerLink?
     var isValid: (Announcement) -> Bool = { _ in true }
-    // 已经交给 ESP32 的句子只看导航状态还对不对：时间上到期的视觉提醒由 ESP32 按等待时间丢掉，
-    // 已经开始播的让它播完
+    // For sentences already sent, check navigation state only. The ESP32 expires queued visual alerts by age,
+    // while allowing playback that has started to finish.
     var isInScope: (Announcement) -> Bool = { _ in true }
     var render: (String, @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
     var log: (String) -> Void = { _ in }
@@ -175,7 +175,7 @@ final class DeviceVoice {
     private var rendering: Announcement?
     private var renderToken = 0
     private var sending: (item: Announcement, id: UInt16)?
-    // 已经发完、ESP32 还没报告播完的（只有新固件才记）
+    // Fully sent clips awaiting playback completion (tracked only with newer firmware).
     private var onBoard: [(id: UInt16, item: Announcement)] = []
     private var sequence: UInt16 = 0
     private var texts: [UInt16: String] = [:]
@@ -192,7 +192,7 @@ final class DeviceVoice {
         pump()
     }
 
-    // 导航状态变了：丢掉、停发、取消已经无效的句子
+    // When navigation state changes, drop, stop, or cancel sentences that are no longer valid.
     func refresh() {
         dropStale()
         if let current = sending, !isValid(current.item), stop(current) {
@@ -207,16 +207,16 @@ final class DeviceVoice {
         pump()
     }
 
-    // 这一句的最后一包发出去之前：已经过期就停发。ESP32 收不全这一句，按截断位置丢掉，不会播出半句
+    // Before sending the final packet, stop expired speech; the ESP32 discards incomplete clips instead of playing half a sentence.
     func mayFinish(_ id: UInt16) -> Bool {
         guard let current = sending, current.id == id, !isValid(current.item) else { return true }
-        guard stop(current) else { return true }  // 旧固件不能截断，只好发完
+        guard stop(current) else { return true }  // Older firmware cannot truncate, so finish sending the clip.
         log("Stopped sending expired speech: \(current.item.text)")
         pump()
         return false
     }
 
-    // 蓝牙把这一句的最后一包交出去了
+    // Bluetooth accepted the final packet of this sentence.
     func clipSent(_ id: UInt16) {
         guard let current = sending, current.id == id else { return }
         sending = nil
@@ -231,14 +231,14 @@ final class DeviceVoice {
         pump()
     }
 
-    // ESP32 报告某一句播完或丢弃了
+    // The ESP32 reported that a sentence finished playing or was discarded.
     func boardEvent(id: UInt16, state: String) {
         if state == "done" || state == "drop" {
             onBoard.removeAll { $0.id == id }
         }
     }
 
-    // 断线：ESP32 会丢掉这个连接收到的所有语音。没发完或没播完、仍然有效的路线语音，重连后重发
+    // On disconnect, the ESP32 discards speech from this connection; resend valid route speech that was incomplete or unplayed.
     func linkLost() {
         var resend = onBoard.map(\.item)
         if let current = sending { resend.append(current.item) }
@@ -288,7 +288,7 @@ final class DeviceVoice {
         link.sendClip(id: id, stream: SpeakerStream.encode(pcm, id: id, sampleRate: sampleRate))
     }
 
-    // 路线语音来了：正在合成或发送的视觉提醒让路，之后（如果还有效）再说
+    // Route speech takes priority over a visual alert being synthesized or sent; resume the alert later if still valid.
     private func preemptVisual() {
         if let current = rendering, current.kind == .visual {
             renderToken += 1
@@ -300,7 +300,7 @@ final class DeviceVoice {
         }
     }
 
-    // 停发正在发送的一句。旧固件不能中途截断，只好让它发完
+    // Stop sending the current sentence. Older firmware cannot truncate clips, so let the transfer finish.
     private func stop(_ current: (item: Announcement, id: UInt16)) -> Bool {
         guard let link, link.canAbortClips else { return false }
         switch link.abortClip(id: current.id) {
@@ -322,10 +322,10 @@ final class DeviceVoice {
     }
 }
 
-// 路线播报和视觉提醒的总调度：一句话同时交给 iPhone 和 ESP32 两个出口；
-// 导航状态一变（换路线、换目的地、到达、结束），两边已经没用的句子都撤下
+// Schedules route speech and visual alerts for both the iPhone and ESP32.
+// When navigation changes (route, destination, arrival, or end), remove invalid sentences from both outputs.
 final class SpeechCenter {
-    // 视觉提醒从画面收齐算起，多久没说出来就不说了（秒）
+    // Time limit, in seconds, for speaking a visual alert after its frame was received.
     static let visualTTL: TimeInterval = 3
     static let noticeTTL: TimeInterval = 30
     static let tripTTL: TimeInterval = 60
@@ -355,7 +355,7 @@ final class SpeechCenter {
         return announcer.isCurrent(item.scope)
     }
 
-    // 导航消息（dest / nav），本机导航和云端导航一样。返回要说的句子
+    // Handle a navigation message (dest/nav) and return sentences to speak.
     @discardableResult
     func handle(_ message: [String: Any]) -> [String] {
         let before = announcer.navigatingTrip
@@ -374,7 +374,7 @@ final class SpeechCenter {
         return phrases.map(\.text)
     }
 
-    // YOLO 处理完一帧；time 是这一帧在 iPhone 上收齐的时间。只在导航进行中提醒
+    // Handle a YOLO frame; time is when the iPhone received it. Alert only during active navigation.
     @discardableResult
     func frame(_ sightings: [Sighting], capturedAt time: TimeInterval) -> String? {
         guard let trip = announcer.navigatingTrip,
@@ -383,12 +383,12 @@ final class SpeechCenter {
         return text
     }
 
-    // 测试模式的「朗读」
+    // Speak text in Test Mode.
     func sayTest(_ text: String) {
         say(text, kind: .route, scope: .always)
     }
 
-    // ESP32 发来的 speech、emergency 消息
+    // Handle speech and emergency messages from the ESP32.
     func board(_ message: [String: Any]) {
         switch message["t"] as? String {
         case "speech":
@@ -405,7 +405,7 @@ final class SpeechCenter {
         }
     }
 
-    // 蓝牙连上或断开：断开时画面不再连续，视觉跟踪重来
+    // Reset visual tracking on connect or disconnect because frames are no longer continuous after a disconnect.
     func linkChanged(ready: Bool) {
         alerter.reset()
         if ready {

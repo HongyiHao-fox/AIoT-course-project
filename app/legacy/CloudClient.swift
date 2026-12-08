@@ -9,17 +9,17 @@ struct CloudClient {
     var baseURL: String
     var token: String
 
-    /// 转发 ESP32 的一条 JSON 消息，返回要发回 ESP32 的消息
+    /// Relay one JSON message from the ESP32 and return the messages to send back.
     func sendMessage(_ line: Data) async throws -> [[String: Any]] {
         try await post("/api/device/message", body: line, contentType: "application/json")
     }
 
-    /// 转发 ESP32 的录音（WAV），返回要发回 ESP32 的消息
+    /// Relay an ESP32 WAV recording and return the messages to send back.
     func sendAudio(wav: Data) async throws -> [[String: Any]] {
         try await post("/api/device/audio", body: wav, contentType: "audio/wav")
     }
 
-    /// 检查云端能不能连上
+    /// Check whether the cloud service is reachable.
     func health() async throws -> String {
         let (data, code) = try await request("/api/health", method: "GET", body: nil, contentType: nil)
         guard code == 200 else { throw CloudError(message: "Server returned \(code)") }
@@ -50,7 +50,7 @@ struct CloudClient {
         guard let url = URL(string: trimmed + path) else {
             throw CloudError(message: "Invalid server address format: \(base)")
         }
-        // 第一次识别语音时服务器要加载模型，给足时间
+        // Allow extra time for the server to load its model on the first speech-recognition request.
         var request = URLRequest(url: url, timeoutInterval: 60)
         request.httpMethod = method
         if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
@@ -66,7 +66,7 @@ struct CloudClient {
             .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
             .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .cannotConnectToHost,
         ].contains(error.code) {
-            // 电脑上的测试服务器只支持 http，写成 https 会连不上
+            // The local test server supports HTTP only; HTTPS will not connect.
             throw CloudError(message: "Can't connect: if the server is on your computer, change https:// to http:// in the address")
         }
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)

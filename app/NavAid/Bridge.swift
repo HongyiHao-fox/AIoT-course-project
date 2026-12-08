@@ -12,16 +12,11 @@ final class Bridge: ObservableObject {
         let text: String
     }
 
-    static let serverURLKey = "serverURL"
-    static let tokenKey = "deviceToken"
-
-    static let locationSourceKey = "locationSource"
 
     static let swapColorBytesKey = "swapColorBytes"
 
     static let speakOnPhoneKey = "speakOnPhone"
 
-    static let navigationModeKey = "navigationMode"
     static let googleKeyKey = "googleMapsKey"
 
     private static let statusText = [
@@ -42,7 +37,7 @@ final class Bridge: ObservableObject {
     @Published private(set) var heard = "—"
     @Published private(set) var destination = "—"
     @Published private(set) var instruction = "—"
-    @Published private(set) var cloudStatus = "Not connected yet"
+    @Published private(set) var navStatus = "Not checked yet"
     @Published private(set) var log: [LogEntry] = []
 
     @Published private(set) var cameraImage: UIImage?
@@ -55,8 +50,12 @@ final class Bridge: ObservableObject {
 
     @Published private(set) var mode: Mode?
 
-    // 「说目的地」按钮：nil 表示可以按，否则是按钮上显示的进度
+    // Say Destination button state; nil means enabled, otherwise show the recording progress.
     @Published private(set) var recordingStatus: String?
+    // Real Mode uses these recording stages to provide haptic feedback.
+    static let recordingWaiting = "Waiting for ESP32…"
+    static let recordingActive = "Recording…"
+    static let recordingReceiving = "Receiving recording…"
     private var recordingToken = 0
 
     private var framer = LineFramer()
@@ -80,28 +79,10 @@ final class Bridge: ObservableObject {
     private var detecting = false
     private var lastObstacleSummary: String?
     private var gpsInFlight = false
-    private var lastGPSUpload = Date.distantPast
+    private var lastGPSUpdate = Date.distantPast
     private var lastNavStatus = ""
-    private var loggedIgnoredGPS = false
-    private var lastRejectedFix: FixCheck?
 
     private let gpsInterval: TimeInterval = 2
-
-    var usesPhoneNavigation: Bool {
-        (UserDefaults.standard.string(forKey: Self.navigationModeKey) ?? "phone") == "phone"
-    }
-
-    private var usesPhoneGPS: Bool {
-        (UserDefaults.standard.string(forKey: Self.locationSourceKey) ?? "phone") == "phone"
-    }
-
-    private var cloud: CloudClient {
-        let defaults = UserDefaults.standard
-        return CloudClient(
-            baseURL: defaults.string(forKey: Self.serverURLKey) ?? "",
-            token: defaults.string(forKey: Self.tokenKey) ?? ""
-        )
-    }
 
     private init() {
         ble.onTX = { [weak self] chunk in self?.receiveTX(chunk) }
@@ -127,9 +108,7 @@ final class Bridge: ObservableObject {
         }
         setUpVoice()
         location.onLocation = { [weak self] fix in self?.receivePhoneLocation(fix) }
-        if usesPhoneGPS {
-            location.start()
-        }
+        location.start()
     }
 
     private func setUpVoice() {
@@ -146,32 +125,20 @@ final class Bridge: ObservableObject {
         }
     }
 
-    func setLocationSource(phone: Bool) {
-        UserDefaults.standard.set(phone ? "phone" : "esp32", forKey: Self.locationSourceKey)
-        loggedIgnoredGPS = false
-        if phone {
-            location.start()
-            addLog("Location source: iPhone GPS")
-        } else {
-            location.stop()
-            addLog("Location source: ESP32 GPS")
+    // LocationProvider has validated coordinates, accuracy, age, and simulation; forward fixes to navigation at most every 2 seconds.
+    private func receivePhoneLocation(_ fix: CLLocation) {
+        let point = LatLng(lat: fix.coordinate.latitude, lng: fix.coordinate.longitude)
+        let accuracy = fix.horizontalAccuracy
+        lastGPS = String(format: "%.6f, %.6f", point.lat, point.lng)
+        guard !gpsInFlight, Date().timeIntervalSince(lastGPSUpdate) >= gpsInterval else { return }
+        gpsInFlight = true
+        lastGPSUpdate = Date()
+        navigateLocally({ try await $0.updateLocation(point, accuracy: accuracy) }) { [weak self] in
+            self?.gpsInFlight = false
         }
     }
 
-    private func receivePhoneLocation(_ fix: CLLocation) {
-        let message: [String: Any] = [
-            "t": "gps",
-            "lat": (fix.coordinate.latitude * 1e6).rounded() / 1e6,
-            "lng": (fix.coordinate.longitude * 1e6).rounded() / 1e6,
-            "acc": Int(fix.horizontalAccuracy.rounded()),
-            "src": LocationProvider.isSimulator
-                ? "simulator"
-                : (LocationProvider.isSimulated(fix) ? "simulated" : "phone"),
-        ]
-        handleGPS(message, line: DeviceMessage.encode(message).dropLast())
-    }
-
-    // MARK: - 来自 ESP32 的数据
+    // MARK: - Data from the ESP32
 
     private func receiveTX(_ chunk: Data) {
         for line in framer.append(chunk) {
@@ -189,19 +156,10 @@ final class Bridge: ObservableObject {
             return
         }
         switch kind {
-        case "gps":
-            if usesPhoneGPS {
-                if !loggedIgnoredGPS {
-                    loggedIgnoredGPS = true
-                    addLog("Using iPhone GPS; ignoring the location sent by the ESP32")
-                }
-            } else {
-                handleGPS(message, line: line)
-            }
         case "audio_start":
             audio.start(message)
             addLog("Receiving recording…")
-            setRecording("Receiving recording…", timeout: Self.recordingTimeout, timeoutLog: "Recording was not fully received")
+            setRecording(Self.recordingReceiving, timeout: Self.recordingTimeout, timeoutLog: "Recording was not fully received")
         case "audio_end":
             setRecording(nil)
             finishAudio()
@@ -220,40 +178,12 @@ final class Bridge: ObservableObject {
             addLog(on ? "ESP32 emergency alert: normal speech paused" : "ESP32 emergency alert cleared")
             voice.board(message)
         default:
-            // 其他消息（例如超声波）：云端模式原样转发；本机模式先不处理
-            if !usesPhoneNavigation {
-                relay { try await $0.sendMessage(line) }
-            }
+            // Other messages (such as ultrasonic sensor data) are currently unused.
+            break
         }
     }
 
-    private func handleGPS(_ message: [String: Any], line: Data) {
-        guard let lat = (message["lat"] as? NSNumber)?.doubleValue,
-              let lng = ((message["lng"] ?? message["lon"]) as? NSNumber)?.doubleValue else { return }
-        let accuracy = (message["acc"] as? NSNumber)?.doubleValue
-        // iPhone 的定位在 LocationProvider 里已经查过；ESP32 的在这里查（坐标、精度）
-        let check = FixFilter.check(lat: lat, lng: lng, accuracy: accuracy, age: nil)
-        guard check == .ok else {
-            if check != lastRejectedFix {
-                lastRejectedFix = check
-                addLog("GPS \(check.reason), not used: \(lat), \(lng)")
-            }
-            return
-        }
-        lastRejectedFix = nil
-        lastGPS = String(format: "%.6f, %.6f", lat, lng)
-        guard !gpsInFlight, Date().timeIntervalSince(lastGPSUpload) >= gpsInterval else { return }
-        gpsInFlight = true
-        lastGPSUpload = Date()
-        let done: () -> Void = { [weak self] in self?.gpsInFlight = false }
-        if usesPhoneNavigation {
-            navigateLocally({ try await $0.updateLocation(LatLng(lat: lat, lng: lng), accuracy: accuracy) }, done: done)
-        } else {
-            relay({ try await $0.sendMessage(line) }, done: done)
-        }
-    }
-
-    // VIDEO 特征收到的一包：拼满一帧就交给 YOLO
+    // Assemble packets received on the VIDEO characteristic and pass each complete frame to YOLO.
     private func receiveVideo(_ packet: Data) {
         let droppedBefore = video.dropped
         let frame = video.append(packet)
@@ -262,7 +192,7 @@ final class Bridge: ObservableObject {
     }
 
     private func handleFrame(_ frame: VideoFramer.Frame) {
-        // 视觉提醒按画面收齐的时间算新旧
+        // Determine visual-alert age from when the frame was fully received.
         let completedAt = ProcessInfo.processInfo.systemUptime
         framesReceived += 1
         frameTimes.append(Date())
@@ -274,7 +204,7 @@ final class Bridge: ObservableObject {
             addLog("Failed to convert video frame \(frame.id)")
             return
         }
-        // 上一帧还在识别就跳过这一帧，避免越积越多
+        // Drop this frame if the previous one is still being analyzed, avoiding a growing backlog.
         guard !detecting else {
             busyDrops += 1
             updateVideoStatus()
@@ -289,7 +219,6 @@ final class Bridge: ObservableObject {
                 obstacles = result.obstacles
                 lastDetectMilliseconds = result.milliseconds
                 updateVideoStatus()
-                sendToDevice(Self.obstacleMessage(result.obstacles))
                 voice.frame(result.obstacles.map { Sighting(label: $0.label, box: $0.box) }, capturedAt: completedAt)
                 let summary = result.obstacles.prefix(3).map {                 "\($0.name) (\($0.positionName))" }
                     .joined(separator: ", ")
@@ -317,21 +246,6 @@ final class Bridge: ObservableObject {
         cameraStatus = parts.joined(separator: " · ")
     }
 
-    // 发给 ESP32 的障碍物消息：最多 3 个，按框的大小（远近）排序。
-    // area、conf 用整数百分比，避免小数在 JSON 里变成 0.95999999999999996
-    static func obstacleMessage(_ obstacles: [Obstacle]) -> [String: Any] {
-        let items: [[String: Any]] = obstacles.prefix(3).map {
-            [
-                "name": $0.name,
-                "label": $0.label,
-                "pos": $0.position,
-                "area": Int(($0.area * 100).rounded()),
-                "conf": Int((Double($0.confidence) * 100).rounded()),
-            ]
-        }
-        return ["t": "obstacles", "items": items]
-    }
-
     private func finishAudio() {
         guard let clip = audio.finish() else { return }
         logLevel(clip)
@@ -339,17 +253,12 @@ final class Bridge: ObservableObject {
         if let expected = clip.expectedBytes, expected != clip.receivedBytes {
             addLog("Incomplete recording: received \(clip.receivedBytes) / \(expected) bytes")
         }
-        if usesPhoneNavigation {
-            addLog(String(format: "Recorded %.1f s, recognizing on the iPhone…", clip.seconds))
-            let transcriber = self.transcriber
-            navigateLocally { [weak self] navigator in
-                try await navigator.setDestination(recording: clip.wav, transcriber: transcriber) { error in
-                    self?.addLog("Recognition failed: \(error.localizedDescription)")
-                }
+        addLog(String(format: "Recorded %.1f s, recognizing on the iPhone…", clip.seconds))
+        let transcriber = self.transcriber
+        navigateLocally { [weak self] navigator in
+            try await navigator.setDestination(recording: clip.wav, transcriber: transcriber) { error in
+                self?.addLog("Recognition failed: \(error.localizedDescription)")
             }
-        } else {
-            addLog(String(format: "Recorded %.1f s, uploading for recognition…", clip.seconds))
-            relay { try await $0.sendAudio(wav: clip.wav) }
         }
     }
 
@@ -363,26 +272,21 @@ final class Bridge: ObservableObject {
         addLog(text)
     }
 
-    // 最后一段录音存成 Documents/last_recording.wav，可以用 Xcode 或 devicectl 拷到电脑上听
+    // Save the latest recording as Documents/last_recording.wav for playback via Xcode or devicectl.
     private func saveLastRecording(_ wav: Data) {
         guard let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         try? wav.write(to: folder.appendingPathComponent("last_recording.wav"))
     }
 
-    // MARK: - 来自界面的操作
+    // MARK: - UI actions
 
-    /// 进入真实模式 / 测试模式
+    /// Enter Real Mode or Test Mode.
     func enter(_ newMode: Mode) {
         mode = newMode
         switch newMode {
         case .real:
-            // 真实模式：只用 iPhone 的真实 GPS
+            // Real Mode does not accept simulated locations.
             location.allowSimulated = false
-            if usesPhoneGPS {
-                location.start()
-            } else {
-                setLocationSource(phone: true)
-            }
             addLog("Entered Real Mode: using only the real ESP32 and real GPS")
         case .test:
             location.allowSimulated = true
@@ -390,35 +294,31 @@ final class Bridge: ObservableObject {
         }
     }
 
-    /// 回到首页
+    /// Return to the home screen.
     func leaveMode() {
         mode = nil
     }
 
-    /// 结束导航：清掉路线，已经排队或正在发的旧语音都撤下
+    /// End navigation, clear the route, and remove queued or in-flight speech.
     func endNavigation() {
         addLog("Navigation ended")
         voice.endNavigation()
         instruction = Self.statusText["ended"] ?? "Navigation ended"
         lastNavStatus = "ended"
-        if usesPhoneNavigation {
-            localNav.endNavigation()
-            sendToDevice(["t": "nav", "status": "ended"])
-        } else {
-            relay { try await $0.sendMessage(DeviceMessage.encode(["t": "nav_end"])) }
-        }
+        localNav.endNavigation()
+        sendToDevice(["t": "nav", "status": "ended"])
     }
 
-    /// 「说目的地」：请 ESP32 录音，和按 ESP32 上的录音键一样，录完发回来识别
+    /// Ask the ESP32 to record a destination, as if its recording button were pressed.
     func requestRecording() {
         guard ble.isReady, recordingStatus == nil else { return }
         sendToDevice(["t": "record"])
         addLog("Asked the ESP32 to start recording")
-        setRecording("Waiting for ESP32…", timeout: 3,
+        setRecording(Self.recordingWaiting, timeout: 3,
                      timeoutLog: "No response from the ESP32: it may already be recording, or the firmware doesn't support app recording yet (update navaid/ble.py and nav_main.py)")
     }
 
-    // 录音 5 秒，再用约 10 秒传完
+    // Record for 5 seconds, then allow about 10 seconds for upload.
     private static let recordingTimeout: TimeInterval = 40
 
     private func handleRecordReply(_ message: [String: Any]) {
@@ -426,7 +326,7 @@ final class Bridge: ObservableObject {
         case "start":
             let seconds = (message["seconds"] as? NSNumber)?.intValue ?? 5
             addLog("ESP32 started recording for \(seconds) s. Say your destination")
-            setRecording("Recording…", timeout: Self.recordingTimeout, timeoutLog: "No recording received from the ESP32")
+            setRecording(Self.recordingActive, timeout: Self.recordingTimeout, timeoutLog: "No recording received from the ESP32")
         case "busy":
             addLog("The ESP32 is sounding an emergency alert and can't record right now. Try again shortly")
             setRecording(nil)
@@ -435,7 +335,7 @@ final class Bridge: ObservableObject {
         }
     }
 
-    // 超时还停在这一步：恢复按钮，写一条日志
+    // On timeout, restore the button and write a log entry.
     private func setRecording(_ status: String?, timeout: TimeInterval = 0, timeoutLog: String = "") {
         recordingToken += 1
         recordingStatus = status
@@ -449,86 +349,47 @@ final class Bridge: ObservableObject {
         }
     }
 
-    /// 不用 ESP32 录音，直接输入目的地（测试用）
+    /// Enter a destination directly without recording on the ESP32 (for testing).
     func sendTestDestination(_ text: String) {
         guard mode != .real else { return }
-        let line = DeviceMessage.encode(["t": "dest_text", "text": text])
         addLog("Test destination: \(text)")
-        if usesPhoneNavigation {
-            navigateLocally { try await $0.setDestination(heard: text) }
-        } else {
-            relay { try await $0.sendMessage(line) }
-        }
+        navigateLocally { try await $0.setDestination(heard: text) }
     }
 
-    func checkCloud() {
-        if usesPhoneNavigation {
-            let key = UserDefaults.standard.string(forKey: Self.googleKeyKey) ?? ""
-            cloudStatus = key.trimmingCharacters(in: .whitespaces).isEmpty
-                ? "Google API key not set (enter it in Settings)" : "Local navigation (Google)"
-            return
-        }
-        Task {
-            do {
-                cloudStatus = try await cloud.health()
-            } catch {
-                cloudStatus = "Can't connect: \(error.localizedDescription)"
-            }
-        }
+    /// Navigation status checks whether a Google key is configured; actual availability is known after the first request.
+    func checkNavigation() {
+        let key = UserDefaults.standard.string(forKey: Self.googleKeyKey) ?? ""
+        navStatus = key.trimmingCharacters(in: .whitespaces).isEmpty
+            ? "Google API key not set (enter it in Settings)" : "Local navigation (Google)"
     }
 
-    /// iPhone 摄像头识别的结果也发给 ESP32
-    func sendObstaclesToDevice(_ obstacles: [Obstacle]) {
-        sendToDevice(Self.obstacleMessage(obstacles))
-    }
+    // MARK: - On-device navigation
 
-    // MARK: - 转发
-
-    /// 调用云端，把回复逐条发给 ESP32
-    private func relay(
-        _ call: @escaping (CloudClient) async throws -> [[String: Any]],
-        done: (() -> Void)? = nil
-    ) {
-        let client = cloud
-        deliver({ try await call(client) }, failure: "Cloud request failed", okStatus: "OK", done: done)
-    }
-
-    /// 本机导航：iPhone 直接调用 Google，回复和云端的一样
+    /// Call Google directly from iPhone, display and speak heard/dest/nav replies, and forward them to the ESP32.
     private func navigateLocally(
         _ call: @escaping (LocalNavigator) async throws -> [[String: Any]],
         done: (() -> Void)? = nil
     ) {
         let navigator = localNav
-        deliver({ try await call(navigator) }, failure: "Google request failed", okStatus: "Local navigation (Google)", done: done)
-    }
-
-    private func deliver(
-        _ call: @escaping () async throws -> [[String: Any]],
-        failure: String,
-        okStatus: String,
-        done: (() -> Void)?
-    ) {
         Task {
             defer { done?() }
             do {
-                let replies = try await call()
-                cloudStatus = okStatus
+                let replies = try await call(navigator)
+                navStatus = "Local navigation (Google)"
                 for reply in replies {
                     show(reply)
                     sendToDevice(reply)
                 }
             } catch {
-                cloudStatus = "Error"
-                addLog("\(failure): \(error.localizedDescription)")
-                // 告诉 ESP32 网络有问题（固件可以用蜂鸣器提示）
-                sendToDevice(["t": "error", "msg": "cloud"])
+                navStatus = "Error"
+                addLog("Google request failed: \(error.localizedDescription)")
             }
         }
     }
 
-    // MARK: - 路线语音
+    // MARK: - Route speech
 
-    /// 测试模式的「朗读」
+    /// Speak text in Test Mode.
     func speak(_ text: String) {
         voice.sayTest(text)
     }
@@ -544,11 +405,11 @@ final class Bridge: ObservableObject {
     }
 
     private func sendToDevice(_ message: [String: Any]) {
-        // 没连上 ESP32 时 send 什么都不做
+        // Sending has no effect when the ESP32 is disconnected.
         ble.send(DeviceMessage.encode(message))
     }
 
-    /// 在界面上显示云端回复
+    /// Display a navigation reply in the UI.
     private func show(_ reply: [String: Any]) {
         let status = reply["status"] as? String ?? ""
         let statusText = Self.statusText[status] ?? status
@@ -591,6 +452,6 @@ final class Bridge: ObservableObject {
         let time = Date().formatted(date: .omitted, time: .standard)
         log.append(LogEntry(text: "\(time)  \(text)"))
         if log.count > 50 { log.removeFirst(log.count - 50) }
-        print("[NavAid] \(text)")  // Xcode 控制台里也能看到
+        print("[NavAid] \(text)")          // Also visible in the Xcode console.
     }
 }

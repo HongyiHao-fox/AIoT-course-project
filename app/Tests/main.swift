@@ -1,6 +1,6 @@
 import Foundation
 
-// 用法：NavAidTests <walk.json> [轨迹输出目录]
+// Usage: NavAidTests <walk.json> [trace output directory]
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else {
     print("用法：NavAidTests <walk.json> [轨迹输出目录]")

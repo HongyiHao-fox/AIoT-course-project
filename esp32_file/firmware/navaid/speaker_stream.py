@@ -1,4 +1,4 @@
-"""增量解析 NavAid 路线语音。每个 BLE 连接使用独立的接收缓冲和解析状态。"""
+"""Incrementally parse NavAid route speech with a separate receive buffer and parser state per BLE connection."""
 
 import struct
 
@@ -17,8 +17,8 @@ class SpeakerStream:
         self.pcm = None
         self.clip_id = None
         self.rate = 0
-        self.taken = 0  # 当前片段已解析的字节数（含片头）
-        # 以下三项由 BLE 中断里的 RX 消息（hello、speech_cancel）写入，主循环读取。
+        self.taken = 0          # Number of bytes parsed from the current clip, including its header.
+        # These values are written by RX messages (hello, speech_cancel) in the BLE interrupt and read by the main loop.
         self.version = 1
         self.cuts = {}
         self.cancelled = []
@@ -27,26 +27,26 @@ class SpeakerStream:
         return bool(self.incoming or self.header or self.remaining)
 
     def cut(self, clip_id, sent):
-        """手机停发了正在传输的一句：这一句（含片头）只发出了 sent 字节，后面的字节属于下一句。"""
+        """The phone stopped an in-flight sentence; sent bytes include its header, and subsequent bytes belong to the next sentence."""
         if len(self.cuts) >= MAX_CUTS:
             self.cuts = {}
         self.cuts[clip_id] = sent
 
     def cancel(self, clip_ids):
-        """手机取消已经发完的几句（例如路线变了）。播放器排队、播放前都会查这个列表。"""
+        """Cancel fully sent sentences (for example, after a route change); the player checks this list before queueing and playback."""
         self.cancelled = (self.cancelled + list(clip_ids))[-MAX_CANCELLED:]
 
     def cut_pending(self):
         return bool(self.remaining) and self.clip_id in self.cuts
 
     def drain(self):
-        # IRQ 总是追加到当前缓冲。交换后，新写入不会改变正在解析的字节。
+        # The IRQ only appends to the active buffer; swapping buffers keeps new writes from changing bytes being parsed.
         chunk = self.incoming
         self.incoming = bytearray()
         return self.feed(chunk)
 
     def feed(self, chunk):
-        """按到达顺序返回本批收齐的 (id, rate, pcm)，保留未收完的片段。"""
+        """Return complete (id, rate, pcm) clips in arrival order and retain incomplete clips."""
         clips = []
         data = memoryview(chunk)
         pos = 0
@@ -100,7 +100,7 @@ class SpeakerStream:
             try:
                 self.pcm = bytearray(size)
             except MemoryError:
-                # 按已知长度跳过载荷，避免将 PCM 中偶然出现的 NVSP 误读为片头。
+                # Skip payloads by their known length so NVSP bytes inside PCM are not mistaken for a header.
                 print("内存不足，丢弃语音 #{}（{} 字节）".format(self.clip_id, size))
         return clips
 
@@ -112,7 +112,7 @@ class SpeakerStream:
 
 
 def verify_parser():
-    """在 CPython 或板端测试分包、无效片头、连续片段、载荷中的魔数和中途停发。"""
+    """Test packet splitting, invalid headers, consecutive clips, magic bytes in payloads, and mid-transfer stops on CPython or board."""
     first = bytes(range(200)) * 3
     second = b"NVSP" * 67
     bad_headers = b"".join(struct.pack("<4sHHI", MAGIC, 0, rate, size)
@@ -129,7 +129,7 @@ def verify_parser():
         assert clips == [(7, 8000, first), (8, 48000, second)]
         assert not parser.busy()
 
-    # 第 9 句只发出片头和 188 字节 PCM 就被停发，紧接着是第 10 句。
+    # Clip 9 is stopped after its header and 188 PCM bytes; clip 10 follows immediately.
     cut_clip = struct.pack("<4sHHI", MAGIC, 9, 8000, 4000) + b"NVSP" * 1000
     sent = 200
     stream = cut_clip[:sent] + struct.pack("<4sHHI", MAGIC, 10, 8000, len(first)) + first

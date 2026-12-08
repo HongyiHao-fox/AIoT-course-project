@@ -10,14 +10,14 @@ from route_progress import RouteTracker, decode_polyline, haversine_m  # noqa: E
 
 START = (40.8075, -73.9626)
 LAT_PER_M = 1 / 111195
-LNG_PER_M = 1 / 84199  # 纽约附近每米经度
+LNG_PER_M = 1 / 84199  # Longitude degrees per meter near New York.
 
 
 def offset(point, north_m=0.0, east_m=0.0):
     return (point[0] + north_m * LAT_PER_M, point[1] + east_m * LNG_PER_M)
 
 
-# L 形路线：向北 50 米，然后右转向东 50 米
+# L-shaped route: 50 m north, then turn right and continue 50 m east.
 CORNER = offset(START, north_m=50)
 END = offset(CORNER, east_m=50)
 STEPS = [
@@ -37,7 +37,7 @@ STEPS = [
 
 
 def test_decode_polyline_google_example():
-    # Google 文档里的例子
+    # Example from Google's documentation.
     points = decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
     assert points == [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]
 
@@ -68,9 +68,9 @@ def test_gps_noise_beside_the_path_stays_on_route():
 def test_far_away_fix_does_not_move_progress():
     tracker = RouteTracker(STEPS, START)
     tracker.locate(offset(START, north_m=10), snap_m=25)
-    wild = tracker.locate(offset(END, north_m=80), snap_m=25)  # GPS 乱跳到很远
+    wild = tracker.locate(offset(END, north_m=80), snap_m=25)      # GPS jumps far away.
     assert wild["off_route_m"] > 25
-    assert wild["step"] == 0  # 没有被带到下一步
+    assert wild["step"] == 0      # The tracker does not advance to the next step.
 
 
 def test_steps_without_polyline_use_start_and_end():
@@ -128,8 +128,8 @@ def test_navigator_reroutes_only_after_two_off_route_fixes(google):
 def test_poor_gps_accuracy_widens_off_route_limit(google):
     nav = nav_server.Navigator({"text": "x"}, "终点", "key")
     nav.update(START)
-    drifted = offset(START, north_m=20, east_m=-40)  # 离路线 40 米
-    nav.update(drifted, accuracy_m=50)  # 精度只有 ±50 米：限制放宽到 75 米
+    drifted = offset(START, north_m=20, east_m=-40)      # 40 meters from the route.
+    nav.update(drifted, accuracy_m=50)      # At ±50 m accuracy, the threshold is relaxed to 75 m.
     nav.update(drifted, accuracy_m=50)
     assert google["routes"] == 1
 

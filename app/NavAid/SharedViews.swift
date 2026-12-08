@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 两个模式共用的界面部件
+// Views shared by both modes.
 
 struct DeviceSection: View {
     @ObservedObject var ble: BLEManager
@@ -27,7 +27,7 @@ struct DeviceSection: View {
     }
 }
 
-// 一块 ESP32 同时只能连一台手机：断开后不自动重连，队友的手机才能连上
+// An ESP32 connects to one phone at a time; it does not reconnect after release so a teammate can connect.
 struct HandOverButtons: View {
     @ObservedObject var ble: BLEManager
 
@@ -150,7 +150,7 @@ struct CameraSection: View {
         } header: {
             Text("Camera · Obstacles")
         } footer: {
-            Text("The ESP32's 160×120 video is streamed to the iPhone over Bluetooth, and YOLO detects obstacles frame by frame on the phone; the results are sent back to the ESP32. If the colors look wrong, turn on \"Swap color bytes\" in Settings.")
+            Text("The ESP32's 160×120 video is streamed to the iPhone over Bluetooth, and YOLO detects obstacles frame by frame on the phone. During navigation, confirmed pedestrians, bicycles and cars are announced. If the colors look wrong, turn on \"Swap color bytes\" in Settings.")
         }
     }
 }
@@ -182,7 +182,7 @@ struct ObstacleBoxes: View {
     }
 }
 
-/// 「说目的地」：请 ESP32 录音，和按 ESP32 上的录音键一样
+/// Ask the ESP32 to record a destination, just like pressing its recording button.
 struct RecordButton: View {
     @ObservedObject var bridge: Bridge
     @ObservedObject var ble: BLEManager
@@ -219,11 +219,8 @@ struct LogList: View {
 
 struct SettingsView: View {
     @ObservedObject private var bridge = Bridge.shared
-    @AppStorage(Bridge.serverURLKey) private var serverURL = ""
-    @AppStorage(Bridge.tokenKey) private var token = ""
     @AppStorage(Bridge.swapColorBytesKey) private var swapColorBytes = false
     @AppStorage(Bridge.speakOnPhoneKey) private var speakOnPhone = true
-    @AppStorage(Bridge.navigationModeKey) private var navigationMode = "phone"
     @AppStorage(Bridge.googleKeyKey) private var googleKey = ""
     @Environment(\.dismiss) private var dismiss
 
@@ -231,43 +228,16 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Navigation Method", selection: $navigationMode) {
-                        Text("iPhone + Google").tag("phone")
-                        Text("Cloud Server").tag("cloud")
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: navigationMode) { _, _ in bridge.checkCloud() }
-                    if navigationMode == "phone" {
-                        SecureField("Google API Key", text: $googleKey)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityLabel("Google API Key")
-                            .onChange(of: googleKey) { _, _ in bridge.checkCloud() }
-                    }
-                    LabeledContent("Status", value: bridge.cloudStatus)
+                    SecureField("Google API Key", text: $googleKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("Google API Key")
+                        .onChange(of: googleKey) { _, _ in bridge.checkNavigation() }
+                    LabeledContent("Status", value: bridge.navStatus)
                 } header: {
                     Text("Navigation")
                 } footer: {
-                    Text(navigationMode == "phone"
-                         ? "The iPhone calls Google Places and Routes directly, so no server is needed. The key is stored only on this phone. In Google Cloud, restrict the key to these two APIs and to the iOS app (com.hongyihao.navaid), and set a daily quota."
-                         : "Uses your own cloud server (server/app.py).")
-                }
-
-                if navigationMode == "cloud" {
-                    Section {
-                        TextField("Tap here to enter the server address (required)", text: $serverURL)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityLabel("Server address")
-                        SecureField("Device password (leave blank if not set)", text: $token)
-                            .accessibilityLabel("Device password")
-                        Button("Test Connection") { bridge.checkCloud() }
-                    } header: {
-                        Text("Cloud")
-                    } footer: {
-                        Text("Simulator: http://127.0.0.1:8000. Real iPhone: your computer's local network IP, e.g. http://10.206.13.1:8000. After deploying to the cloud, enter the https:// URL.")
-                    }
+                    Text("The iPhone calls Google Places and Routes directly, so no server is needed. The key is stored only on this phone. In Google Cloud, restrict the key to these two APIs and to the iOS app (com.hongyihao.navaid), and set a daily quota.")
                 }
 
                 Section {

@@ -1,1 +1,1 @@
-"""ESP32-S3 外设驱动。"""
+"""ESP32-S3 peripheral drivers."""

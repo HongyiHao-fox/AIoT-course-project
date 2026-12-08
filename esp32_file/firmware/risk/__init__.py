@@ -1,1 +1,1 @@
-"""板端风险判定。"""
+"""On-device risk assessment."""

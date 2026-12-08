@@ -1,4 +1,4 @@
-"""MicroPython 开机入口。"""
+"""MicroPython startup entry point."""
 
 from nav_main import main
 

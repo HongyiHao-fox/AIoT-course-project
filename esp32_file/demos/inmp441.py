@@ -1,4 +1,4 @@
-"""Thonny F5：一次采集 INMP441 的两个声道，保存原始 WAV 和分声道试听文件。"""
+"""Press F5 in Thonny to capture both INMP441 channels and save the raw WAV and per-channel previews."""
 
 import math
 import struct
@@ -37,7 +37,7 @@ def capture():
         mic = I2S(0, sck=Pin(14), ws=Pin(21), sd=Pin(1),
                   mode=I2S.RX, bits=32, format=I2S.STEREO, rate=RATE, ibuf=16384)
         try:
-            read_frames(mic, buffer, 4096)  # 上电后先提供 2**18 个 SCK 时钟。
+            read_frames(mic, buffer, 4096)              # Provide 2**18 SCK clocks after power-on.
             print("请保持安静", QUIET_SECONDS, "秒")
             read_frames(mic, buffer, QUIET_SECONDS * RATE, wav)
             print("现在请说话，例如“一二三四五”，持续", SPEECH_SECONDS, "秒")
@@ -50,7 +50,7 @@ def capture():
 
 
 def export_channel(offset, name, path):
-    # 采完后从同一份原始文件计算音量和生成试听文件，避免拖慢 I2S 读取。
+    # Calculate volume and create the preview from the same raw file after capture to avoid slowing I2S reads.
     total_frames = (QUIET_SECONDS + SPEECH_SECONDS) * RATE
     total_sum = 0
     minimum = 2147483647
@@ -72,7 +72,7 @@ def export_channel(offset, name, path):
                     sample_sum += sample
                     square_sum += sample * sample
                 remaining -= frames
-            # 先用整数消除直流偏移，再换算为 16 位 PCM 的 RMS。
+            # Remove the DC offset with integer arithmetic, then calculate RMS for 16-bit PCM.
             ac_rms = math.sqrt(count * square_sum - sample_sum * sample_sum) / count / 65536
             print("%s %s RMS %.2f" % (name, phase, ac_rms))
             total_sum += sample_sum

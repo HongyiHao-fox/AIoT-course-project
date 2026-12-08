@@ -1,1 +1,1 @@
-"""NavAid 与手机间的通信协议。"""
+"""Communication protocol between NavAid and the phone."""

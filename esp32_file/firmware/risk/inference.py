@@ -1,4 +1,4 @@
-"""LD2451 目标推理、风险规则与超声波距离分级。"""
+"""LD2451 target inference, risk rules, and ultrasonic distance classification."""
 
 from array import array
 import math
@@ -12,7 +12,7 @@ MODEL_WEIGHTS_PATH = "/risk/dual_radar_f32.bin"
 
 try:
     from math import tanh
-except ImportError:  # 部分 MicroPython 固件省略了双曲函数。
+except ImportError:  # Some MicroPython builds omit hyperbolic functions.
     def tanh(x):
         exp_term = math.exp(-2 * abs(x))
         magnitude = (1 - exp_term) / (1 + exp_term)
@@ -20,7 +20,7 @@ except ImportError:  # 部分 MicroPython 固件省略了双曲函数。
 
 
 def load_layers(path):
-    # 与 PyTorch Linear 相同，每层先存按行排列的 float32 权重，再存偏置。
+    # Match PyTorch Linear: store each layer's row-major float32 weights, followed by its bias.
     layers = []
     with open(path, "rb") as source:
         for inputs, outputs in ((7, 32), (32, 32), (32, 2)):
@@ -69,7 +69,7 @@ def radar_levels(layers, targets):
         if target["approaching"] is None:
             continue
         valid.append(target)
-        # 各目标的最高等级等价于对两项分数各取最大值后解码。
+        # Decode the highest level per target by taking the maximum of its two scores.
         network = max(network, predict_target(layers, target, physics["radial_ttc_s"]))
     radar = 2 if classify_scene(valid) == 2 else network
     if radar != 2 and len(valid) != len(targets):
@@ -85,4 +85,4 @@ def ultrasonic_level(distances, near_cm, caution_cm):
             return 2
         if nearest <= caution_cm:
             return 1
-    return -1  # 与 dual_radar 一致，超声波仅在近距离时提升等级。
+    return -1      # Match dual_radar: ultrasonic readings raise the risk level only at close range.

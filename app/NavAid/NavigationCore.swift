@@ -1,7 +1,5 @@
 import Foundation
 
-// 移植自 voice_recognized/route_progress.py 和 nav_server.py 的 extract_destination
-
 struct LatLng: Equatable {
     var lat: Double
     var lng: Double
@@ -17,7 +15,7 @@ enum Geo {
         return 2 * earthRadiusM * asin(min(1, sqrt(h)))
     }
 
-    // Google 的编码折线 → 坐标
+    // Decode a Google encoded polyline into coordinates.
     static func decodePolyline(_ encoded: String) -> [LatLng] {
         let bytes = Array(encoded.utf8)
         var points: [LatLng] = []
@@ -40,7 +38,6 @@ enum Geo {
         return points
     }
 
-    // 从用户说的话中去掉常见的导航前缀
     static func extractDestination(_ text: String) -> String {
         let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var destination = original
@@ -55,7 +52,7 @@ enum Geo {
     }
 }
 
-// 一个定位能不能拿来导航（iPhone 的 GPS 和 ESP32 发来的 GPS 都用这个判断）
+// Shared by LocationProvider and tests to validate whether a location can be used for navigation.
 enum FixCheck: Equatable {
     case ok, invalid, simulated, stale, inaccurate
 
@@ -71,12 +68,12 @@ enum FixCheck: Equatable {
 }
 
 enum FixFilter {
-    // 精度比这个差（米）的定位不用：纽约高楼之间 GPS 可能漂几十米
+    // Ignore locations with worse accuracy; GPS can drift by tens of meters between tall buildings.
     static let maxAccuracyM = 65.0
-    // 比这个旧（秒）的定位不用：刚开始定位时系统可能先给一个缓存的旧位置
+    // Ignore older locations; the system may initially provide a cached fix.
     static let maxAgeS = 10.0
 
-    // accuracy、age 不知道时传 nil（ESP32 的消息可能不带）
+    // Pass nil when accuracy or age is unavailable; ESP32 messages may omit them.
     static func check(
         lat: Double, lng: Double, accuracy: Double?, age: Double?,
         simulated: Bool = false, allowSimulated: Bool = false
@@ -97,9 +94,9 @@ struct RouteProgress {
     let offRouteM: Double
 }
 
-// 根据当前位置判断走到了路线的第几步、离下一个转弯还有多远、是否偏离路线
+// Tracks the current route step, distance to the next turn, and distance from the route.
 struct RouteTracker {
-    // 每次最多往前看几步：避免路线绕回来时一下子跳到很后面的步骤
+    // Limit forward lookahead to avoid skipping ahead when the route loops back.
     static let lookaheadSteps = 3
 
     private let paths: [[LatLng]]
@@ -113,7 +110,7 @@ struct RouteTracker {
         for step in steps {
             var points = step.polyline
             if points.count < 2 {
-                // 没有折线时用这一步的起点和终点连成直线
+                // Fall back to a straight line between the step's start and end when no polyline is available.
                 let start = step.start ?? previous
                 points = [start, step.end ?? start]
             }
@@ -127,7 +124,7 @@ struct RouteTracker {
         stepLengths = segmentLengths.map { $0.reduce(0, +) }
     }
 
-    // 离路线超过 snapM 时不前进步骤（防止 GPS 乱跳把进度带偏）
+    // Do not advance the step when farther than snapM from the route, to avoid GPS jumps corrupting progress.
     mutating func locate(_ position: LatLng, snapM: Double) -> RouteProgress {
         var best: (distance: Double, step: Int, segment: Int, t: Double)?
         let last = min(paths.count, current + 1 + Self.lookaheadSteps)
@@ -135,7 +132,7 @@ struct RouteTracker {
             let points = paths[i]
             for k in 0..<(points.count - 1) {
                 let (distance, t) = Self.projectOrigin(Self.toXY(points[k], position), Self.toXY(points[k + 1], position))
-                // 正好在转弯点上时两步一样近，留在前一步
+                // At a turn, equal distances keep the tracker on the earlier step.
                 if best == nil || distance < best!.distance {
                     best = (distance, i, k, t)
                 }
@@ -146,7 +143,7 @@ struct RouteTracker {
         let step: Int
         let toNext: Double
         if best.distance > snapM {
-            // 偏离路线：步骤不动，距离用直线估计
+            // Keep the current step and estimate the remaining distance as a straight line when off route.
             step = current
             toNext = Geo.haversineM(position, paths[step][paths[step].count - 1])
         } else {
@@ -159,14 +156,14 @@ struct RouteTracker {
         return RouteProgress(step: step, toNextM: toNext, leftM: left, offRouteM: best.distance)
     }
 
-    // 以 center 为原点的平面坐标（米），几公里内足够准
+    // Project to a local plane in meters; this is accurate enough over a few kilometers.
     private static func toXY(_ point: LatLng, _ center: LatLng) -> (Double, Double) {
         let x = (point.lng - center.lng) * .pi / 180 * cos(center.lat * .pi / 180) * Geo.earthRadiusM
         let y = (point.lat - center.lat) * .pi / 180 * Geo.earthRadiusM
         return (x, y)
     }
 
-    // 原点到线段 ab 的最近点：返回 (距离, t)，t 是最近点在线段上的位置（0~1）
+    // Return the distance from the origin to segment ab and t, the closest point's position along the segment (0...1).
     private static func projectOrigin(_ a: (Double, Double), _ b: (Double, Double)) -> (Double, Double) {
         let dx = b.0 - a.0, dy = b.1 - a.1
         let length2 = dx * dx + dy * dy

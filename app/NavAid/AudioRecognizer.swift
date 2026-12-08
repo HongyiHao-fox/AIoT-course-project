@@ -1,7 +1,7 @@
 import Foundation
 @preconcurrency import Speech
 
-// 把 ESP32 的录音（WAV）识别成英文文字。本机导航用；云端模式由服务器识别
+// Transcribe WAV recordings from the ESP32 into English text.
 protocol Transcriber {
     func transcribe(wav: Data) async throws -> String
 }
@@ -18,7 +18,7 @@ enum TranscribeError: LocalizedError {
     }
 }
 
-// Apple 的语音识别（en-US）：手机支持就离线识别，录音不出手机；不支持时用 Apple 的服务器
+// Use Apple's en-US speech recognition; run offline when supported, otherwise use Apple's servers.
 final class AppleTranscriber: Transcriber {
     nonisolated static let timeoutSeconds = 30.0
 
@@ -59,7 +59,7 @@ final class AppleTranscriber: Transcriber {
                     let text = result.bestTranscription.formattedString
                     once.run { continuation.resume(returning: text) }
                 } else if let error {
-                    // 录音里没有人说话（kAFAssistantErrorDomain 1110）：当成没听清，不算出错
+                    // Treat no speech in the recording (kAFAssistantErrorDomain 1110) as unrecognized, not as an error.
                     let nsError = error as NSError
                     let noSpeech = nsError.domain == "kAFAssistantErrorDomain" && nsError.code == 1110
                     once.run { noSpeech ? continuation.resume(returning: "") : continuation.resume(throwing: error) }
@@ -75,7 +75,7 @@ final class AppleTranscriber: Transcriber {
     }
 }
 
-// 识别结果、出错和超时可能都会回调：只用第一个
+// Recognition results, errors, and timeouts may all call back; use only the first.
 nonisolated private final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false

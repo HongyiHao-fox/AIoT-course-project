@@ -1,4 +1,4 @@
-"""在 Thonny 里按 F5，比较同一个 I2S 输出连续播两次与重新打开后的声音。"""
+"""Press F5 in Thonny to compare two consecutive I2S playbacks with playback after reopening I2S."""
 
 import os
 import time

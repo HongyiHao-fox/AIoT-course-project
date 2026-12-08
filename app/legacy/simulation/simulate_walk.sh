@@ -5,7 +5,7 @@ if [[ "$1" == "stop" ]]; then
 fi
 
 SPEED=${1:-1.4}
-# Google 返回的路线形状（polyline）上的点
+# Points on the route polyline returned by Google.
 xcrun simctl location booted start --speed="$SPEED" --interval=1 \
   40.807480,-73.962610 \
   40.807610,-73.962920 \

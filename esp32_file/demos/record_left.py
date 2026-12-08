@@ -1,11 +1,11 @@
-"""在 Thonny 中按 F5，录制 5 秒 INMP441 左声道音频。"""
+"""Press F5 in Thonny to record 5 seconds of audio from the INMP441 left channel."""
 
 import struct
 from machine import I2S, Pin
 
 RATE = 16000
 SECONDS = 5
-GAIN = 2  # 整数倍数，1 为原音量
+GAIN = 2  # Integer multiplier; 1 is the original volume.
 PATH = "/recording.wav"
 
 
@@ -21,7 +21,7 @@ def record():
             wav.write(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36, b"WAVE",
                                   b"fmt ", 16, 1, 1, RATE, RATE * 2, 2, 16,
                                   b"data", 0))
-            # 先丢弃约半秒启动数据，避免把开头的大幅波动一并放大。
+            # Discard about half a second of startup data to avoid amplifying the initial transient.
             warmup = RATE // 2
             while warmup > 0:
                 size = mic.readinto(buf)
@@ -35,7 +35,7 @@ def record():
                     if not size or size % 8:
                         raise OSError("未收到完整的 I2S 立体声帧")
                     frames = min(size // 8, remaining)
-                    # 每帧 8 字节，前 4 字节是左声道，取其有符号高 16 位。
+                    # Each frame is 8 bytes; the first 4 are the left channel. Extract its signed upper 16 bits.
                     for i in range(0, frames * 8, 8):
                         sample = struct.unpack_from("<h", buf, i + 2)[0] * GAIN
                         if sample > 32767:

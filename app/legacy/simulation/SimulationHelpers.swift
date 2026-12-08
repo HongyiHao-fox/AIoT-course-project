@@ -1,9 +1,9 @@
 import CoreGraphics
 import Foundation
 
-// 原来在 NavAid/BLEProtocol.swift 里，只有模拟 ESP32（FakeDevice）用到
+// Moved from NavAid/BLEProtocol.swift; used only by the simulated ESP32 (FakeDevice).
 extension RGB565 {
-    // 把任意图片缩放成 RGB565（模拟 ESP32 摄像头用）
+    // Resize any image to RGB565 for the simulated ESP32 camera.
     static func encode(_ image: CGImage, width: Int, height: Int, bigEndian: Bool) -> Data? {
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = rgba.withUnsafeMutableBytes { buffer -> Bool in
@@ -26,7 +26,7 @@ extension RGB565 {
         return pixels
     }
 
-    // 按固件 send_video_chunk 的格式切包
+    // Split into packets using the firmware's send_video_chunk format.
     static func packets(_ pixels: Data, frameID: UInt16, maxNotify: Int = 180) -> [Data] {
         let capacity = maxNotify - VideoFramer.headerBytes
         return stride(from: 0, to: pixels.count, by: capacity).map { offset in
@@ -40,7 +40,7 @@ extension RGB565 {
     }
 }
 
-// ESP32 端应该做的解析（模拟设备用它检查发出去的数据）
+// ESP32-side parsing used by the simulated device to validate transmitted data.
 struct SpeakerAssembler {
     struct Clip {
         let id: UInt16
@@ -56,7 +56,7 @@ struct SpeakerAssembler {
         var clips: [Clip] = []
         while true {
             if header == nil {
-                // 找片头；前面不认识的字节丢掉
+                // Find the header and discard unrecognized preceding bytes.
                 guard let start = buffer.range(of: SpeakerStream.magic)?.lowerBound else {
                     buffer = Data(buffer.suffix(SpeakerStream.magic.count - 1))
                     return clips

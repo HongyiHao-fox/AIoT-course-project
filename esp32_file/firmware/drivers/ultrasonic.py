@@ -1,9 +1,9 @@
-"""HC-SR04 引脚初始化和单次测距。"""
+"""HC-SR04 pin initialization and single distance measurement."""
 
 import time
 from machine import Pin, time_pulse_us
 
-PIN_PAIRS = ((3, 19), (45, 46))  # 按 1 号、2 号排列，每组为 (TRIG, ECHO)。
+PIN_PAIRS = ((3, 19), (45, 46))  # Ordered by sensor 1 and sensor 2; each pair is (TRIG, ECHO).
 MIN_INTERVAL_MS = 65
 
 
@@ -17,7 +17,7 @@ def open_sensors(pin_pairs=PIN_PAIRS):
 
 
 def read_distance_cm(trig, echo):
-    """返回 (厘米数, None) 或 (None, 原因)。两次触发间隔至少 65 ms。"""
+    """Return (distance in cm, None) or (None, reason); wait at least 65 ms between triggers."""
     if echo.value():
         return None, "触发前 ECHO 已为高电平"
     try:

@@ -1,16 +1,15 @@
 import Foundation
 
-// 在 iPhone 上做云端（server/app.py + nav_server.py + device.py）做的事，
-// 返回和云端一样的 heard / dest / nav 消息。
-// dest、nav 带 trip（每个目的地一个）；nav 还带 route（偏航重算会加一）和 step（走到第几步），播报按它们去重
+// Local navigation calls Google directly and returns heard/dest/nav messages for display, speech, and the ESP32.
+// dest and nav messages include a trip ID; nav also includes route and step IDs to deduplicate announcements.
 final class LocalNavigator {
-    // 离路线超过这个距离（米）算偏离；GPS 精度差时放宽到精度的 1.5 倍
+    // Consider the user off-route beyond this distance; relax the threshold to 1.5x when GPS accuracy is poor.
     static let offRouteM = 25.0
-    // 连续几次偏离才重新规划路线，避免 GPS 跳一下就花钱请求 Google
+    // Require consecutive off-route fixes before replanning to avoid unnecessary Google requests from GPS jumps.
     static let offRouteReadings = 2
-    // 离目的地小于这个距离（米）就算到达
+    // Consider the user arrived within this distance of the destination.
     static let arriveM = 15.0
-    // 发给 ESP32 的文字最长多少个字符
+    // Maximum number of characters sent to the ESP32.
     static let maxText = 120
 
     private struct Trip {
@@ -23,7 +22,7 @@ final class LocalNavigator {
         var routeOrigin: LatLng?
         var tracker: RouteTracker?
         var offRouteCount = 0
-        // 到达以后这个行程就结束了：不再请求 Google，也不再给出步骤
+        // Once arrived, stop requesting Google routes and providing steps.
         var arrived = false
     }
 
@@ -40,14 +39,14 @@ final class LocalNavigator {
     private var location: LatLng?
     private var accuracy: Double?
     private var destAnnounced = false
-    // 一次只处理一个请求，避免同时搜索两次
+    // Process one request at a time to avoid duplicate searches.
     private var queue: Task<Void, Never>?
 
     init(maps: @escaping () -> MapsService) {
         makeMaps = maps
     }
 
-    // 用户说出（或输入）的目的地
+    // Destination spoken or entered by the user.
     func setDestination(heard text: String) async throws -> [[String: Any]] {
         try await serially {
             let heard: [String: Any] = ["t": "heard", "text": Self.short(text)]
@@ -70,8 +69,8 @@ final class LocalNavigator {
         }
     }
 
-    // ESP32 的录音：先识别成英文文字，再和输入的目的地一样处理。
-    // 识别出错当成没听清（用户会听到请再说一次），原因交给 failed 写日志
+    // Transcribe ESP32 recordings into English, then handle them like entered destinations.
+    // Treat transcription errors as unrecognized speech; report the cause through failed for logging.
     func setDestination(
         recording wav: Data,
         transcriber: Transcriber,
@@ -87,7 +86,7 @@ final class LocalNavigator {
         return try await setDestination(heard: text)
     }
 
-    // 新的 GPS 位置；accuracy 是精度（米）
+    // New GPS location; accuracy is measured in meters.
     func updateLocation(_ origin: LatLng, accuracy: Double?) async throws -> [[String: Any]] {
         try await serially {
             self.location = origin
@@ -95,7 +94,7 @@ final class LocalNavigator {
             guard self.trip != nil else { return [["t": "nav", "status": "no_destination"]] }
             guard let result = try await self.update(origin) else { return [] }
             var messages: [[String: Any]] = []
-            // 目的地是在没有 GPS 时设置的：第一次有结果时告诉 ESP32 找到的地点
+            // If the destination was set before GPS was available, report the found place with the first result.
             if !self.destAnnounced {
                 messages.append(Self.destMessage(result))
                 self.destAnnounced = true
@@ -105,7 +104,7 @@ final class LocalNavigator {
         }
     }
 
-    // 用户结束导航。正在等 Google 的请求回来后会被丢掉
+    // End navigation; discard any Google request that returns afterward.
     @discardableResult
     func endNavigation() -> String? {
         let id = trip?.id
@@ -124,12 +123,12 @@ final class LocalNavigator {
         return try await task.value.get()
     }
 
-    // 返回 nil：等 Google 的时候行程被结束或换掉了
+    // Return nil if navigation ended or the trip changed while waiting for Google.
     private func update(_ origin: LatLng) async throws -> NavResult? {
         guard var trip else { throw MapsError(message: "No destination yet") }
         if trip.arrived { return NavResult(trip: trip, status: "arrived", origin: origin, progress: nil) }
         let maps = makeMaps()
-        // 第一次收到 GPS 时才搜索地点，用 GPS 位置做搜索范围
+        // Search for a place only after the first GPS fix, using that location as the search bias.
         if !trip.searched {
             trip.destination = try await maps.searchPlace(trip.query, near: origin)
             trip.searched = true
@@ -172,12 +171,12 @@ final class LocalNavigator {
 
     private static func needsRoute(_ trip: Trip, _ origin: LatLng) -> Bool {
         if trip.route != nil { return trip.offRouteCount >= offRouteReadings }
-        // 还没有路线（或上次没找到）：离上次尝试的地方足够远才再试
+        // If no route exists (or the previous search failed), retry only after moving far enough from the last attempt.
         guard let last = trip.routeOrigin else { return true }
         return Geo.haversineM(origin, last) >= offRouteM
     }
 
-    // 离地点坐标近，或者离路线终点近（地点坐标可能在建筑里面）
+    // Arrival is near either the place coordinate or the route endpoint, since a place coordinate may be inside a building.
     private static func hasArrived(_ origin: LatLng, _ trip: Trip) -> Bool {
         guard let destination = trip.destination else { return false }
         var targets = [destination.location]
@@ -185,7 +184,7 @@ final class LocalNavigator {
         return targets.contains { Geo.haversineM(origin, $0) <= arriveM }
     }
 
-    // MARK: - 发给 ESP32 的消息（移植自 server/device.py）
+    // MARK: - Messages sent to the ESP32
 
     static func short(_ text: String?) -> String {
         let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -200,7 +199,7 @@ final class LocalNavigator {
         return ["t": "dest", "status": result.status, "query": short(trip.query), "trip": trip.id]
     }
 
-    // 把完整路线变成一条短指令：现在怎么走、多少米后做什么
+    // Condense the full route into a short instruction: what to do now and what to do after a given distance.
     private static func navMessage(_ result: NavResult) -> [String: Any] {
         let trip = result.trip
         if result.status == "arrived" {

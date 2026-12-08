@@ -1,10 +1,10 @@
-"""ESP32 Wi-Fi 及两个上传模块共用的 HTTP 流操作。"""
+"""Shared ESP32 Wi-Fi and HTTP streaming helpers for the upload modules."""
 
 import time
 
 
 def connect_wifi(ssid=None, password="", timeout_ms=20000):
-    """复用已连接的 Wi-Fi，或连接指定 SSID，返回 WLAN。"""
+    """Reuse the connected Wi-Fi or connect to the given SSID, then return the WLAN interface."""
     import network
 
     wlan = network.WLAN(network.STA_IF)
@@ -68,7 +68,7 @@ def read_headers(connection):
 
 
 def read_body(connection, length, *, discard=False):
-    """按 Content-Length 读完整的响应体，可逐块丢弃。"""
+    """Read the complete response body using Content-Length, optionally discarding chunks."""
     if length < 0:
         raise OSError("HTTP 响应长度无效")
     payload = bytearray() if not discard else None

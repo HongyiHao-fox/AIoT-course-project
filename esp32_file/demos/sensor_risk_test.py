@@ -1,4 +1,4 @@
-"""ESP32-S3 雷达与双超声波联测。在板端运行 run()，按 Ctrl+C 结束。"""
+"""Combined ESP32-S3 radar and dual-ultrasonic test. Run run() on the board; press Ctrl+C to stop."""
 
 import time
 
@@ -43,7 +43,7 @@ def run(near_cm=30, caution_cm=80, weights=MODEL_WEIGHTS_PATH):
                 if sensor == 0:
                     first_sample = last_ping
                 sensor = 1 - sensor
-                if sensor == 0:  # 两只探头各完成一次测距，输出本轮结果。
+                if sensor == 0:                  # Measure once with each sensor and print the results for this cycle.
                     now = time.ticks_ms()
                     if time.ticks_diff(now, first_sample) > MAX_AGE_MS:
                         distances[0], samples[0] = None, "读数已过期"

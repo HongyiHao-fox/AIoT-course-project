@@ -8,7 +8,8 @@ struct WalkEvent {
     let age: Double
     let text: String
     let label: String
-    let cloud: [[String: Any]]?
+    // walk_fixture.py determines whether this fix is usable (the dest event is nil).
+    let usable: Bool?
 }
 
 struct WalkFixture {
@@ -49,7 +50,7 @@ struct WalkFixture {
                 age: (event["age"] as? NSNumber)?.doubleValue ?? 0,
                 text: event["text"] as? String ?? "",
                 label: event["label"] as? String ?? "",
-                cloud: event["cloud"] as? [[String: Any]]
+                usable: event["usable"] as? Bool
             )
         }
     }
@@ -89,7 +90,7 @@ func printTimeline(_ rows: [TimelineRow]) {
     if quiet > 0 { print("        （\(quiet) 个正常 GPS，不说话）") }
 }
 
-// 场景 1：本机导航（LocalNavigator + Google 假数据）
+// Scenario 1: on-device navigation (LocalNavigator with mocked Google responses).
 func walkLocal(_ fixture: WalkFixture, traces: URL?) async throws -> (rows: [TimelineRow], rig: VoiceRig, maps: FakeMaps) {
     let rig = VoiceRig()
     let maps = FakeMaps(place: fixture.place) { _ in fixture.route }
@@ -106,9 +107,10 @@ func walkLocal(_ fixture: WalkFixture, traces: URL?) async throws -> (rows: [Tim
             let fix = FixFilter.check(lat: event.point.lat, lng: event.point.lng, accuracy: event.accuracy, age: event.age)
             guard fix == .ok else {
                 rows.append(TimelineRow(time: event.time, label: "\(label)（\(fix.reason)，丢弃）", said: []))
-                check(event.cloud == nil, "Python 那边也认为「\(event.label)」不能用")
+                check(event.usable == false, "Python 那边也认为「\(event.label)」不能用")
                 continue
             }
+            check(event.usable == true, "Python 那边也认为「\(event.label)」能用")
             messages = try await navigator.updateLocation(event.point, accuracy: event.accuracy)
         }
         let said = messages.flatMap { rig.center.handle($0) }
@@ -117,21 +119,6 @@ func walkLocal(_ fixture: WalkFixture, traces: URL?) async throws -> (rows: [Tim
     rig.run(until: (fixture.events.last?.time ?? 0) + 20)
     rig.link.writeTrace("walk_local", expect: ["heard": walkExpected], to: traces)
     return (rows, rig, maps)
-}
-
-// 场景 1：云端导航（server/app.py 对同一条轨迹的回复）
-func walkCloud(_ fixture: WalkFixture) -> [TimelineRow] {
-    let rig = VoiceRig()
-    var rows: [TimelineRow] = []
-    for event in fixture.events {
-        rig.run(until: event.time)
-        guard let messages = event.cloud else {
-            rows.append(TimelineRow(time: event.time, label: event.label + "（没有发给云端）", said: []))
-            continue
-        }
-        rows.append(TimelineRow(time: event.time, label: event.label, said: messages.flatMap { rig.center.handle($0) }))
-    }
-    return rows
 }
 
 func navigationTests(fixture: WalkFixture, traces: URL?) async throws {
@@ -150,14 +137,6 @@ func navigationTests(fixture: WalkFixture, traces: URL?) async throws {
     let arrival = local.rows.first { $0.said.contains("You’ve arrived at Butler Library.") }
     check(arrival?.label.contains("到达") == true, "到达时说 You’ve arrived（\(arrival?.label ?? "没有")）")
 
-    section("场景 1（云端导航）：同一条轨迹交给 server/app.py，回复送进同一个播报流程")
-    let cloud = walkCloud(fixture)
-    printTimeline(cloud)
-    expectEqual(cloud.flatMap(\.said), walkExpected, "云端导航：播报的英文句子和顺序和本机一样")
-    for (a, b) in zip(local.rows, cloud) where a.said != b.said {
-        failures.append("本机和云端在 \(a.time) 秒说的不一样：\(a.said) / \(b.said)")
-    }
-
     section("LocalNavigator：行程、路线、步骤编号")
     try await navigatorUnitTests(fixture)
 
@@ -170,7 +149,6 @@ func navigationTests(fixture: WalkFixture, traces: URL?) async throws {
     expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 66, age: 1), .inaccurate, "精度 ±66 米")
     expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 65, age: 1), .ok, "精度 ±65 米（边界）")
     expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 5, age: 11), .stale, "11 秒前的定位")
-    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: nil, age: nil), .ok, "ESP32 的 GPS 不带精度")
     expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 5, age: 1, simulated: true), .simulated, "真实模式不用模拟位置")
     expectEqual(
         FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 100, age: 1, simulated: true, allowSimulated: true), .ok,
@@ -181,7 +159,7 @@ func navigationTests(fixture: WalkFixture, traces: URL?) async throws {
 func navigatorUnitTests(_ fixture: WalkFixture) async throws {
     let origin = fixture.route.steps[0].start!
     let maps = FakeMaps(place: fixture.place) { start in
-        // 偏航重算时从当前位置直接走向终点
+        // After off-route recalculation, route directly from the current location to the destination.
         start == origin ? fixture.route : WalkRoute(distanceM: 300, steps: [
             step("DEPART", "Head west on W 120th St", from: start, to: fixture.route.steps.last!.end!),
         ])
@@ -273,13 +251,16 @@ func announcerTests() {
     expectEqual(other.end().map(\.text), ["Navigation ended."], "结束导航")
     expectEqual(other.end().map(\.text), [], "没有行程时结束不说话")
 
-    section("RouteAnnouncer：旧版云端消息（没有 trip/route/step）按文字去重")
-    var legacy = RouteAnnouncer()
-    _ = legacy.handle(["t": "dest", "status": "ok", "name": "Butler Library"])
-    expectEqual(legacy.handle(["t": "nav", "status": "ok", "now": "Head north", "in_m": 50, "left_m": 120, "next": "Turn left"]).map(\.text),
-                ["Route to Butler Library: 120 meters, about 2 minutes.", "Head north."], "旧消息也有概况和指令")
-    expectEqual(legacy.handle(["t": "nav", "status": "ok", "now": "Head north", "in_m": 45, "left_m": 115, "next": "Turn left"]).map(\.text),
-                [], "旧消息同样不重复")
+    section("RouteAnnouncer：没有 trip / step 的消息不播")
+    var untagged = RouteAnnouncer()
+    expectEqual(untagged.handle(["t": "dest", "status": "ok", "name": "Butler Library"]).map(\.text), [], "dest 没有 trip")
+    expectEqual(untagged.handle(["t": "nav", "status": "ok", "now": "Head north", "in_m": 50, "left_m": 120, "next": "Turn left"]).map(\.text),
+                [], "nav 没有 trip")
+    _ = untagged.handle(["t": "dest", "status": "ok", "name": "Butler Library", "trip": "L1"])
+    expectEqual(untagged.handle(["t": "nav", "status": "ok", "trip": "L1", "route": 1, "now": "Head north", "in_m": 50, "left_m": 120]).map(\.text),
+                [], "nav 没有 step 也不播")
+    expectEqual(untagged.handle(["t": "dest", "status": "not_understood"]).map(\.text),
+                ["Sorry, I didn’t catch that. Please say it again."], "not_understood 不需要 trip")
 
     section("距离和时间的说法")
     expectEqual(RouteAnnouncer.distanceText(43), "45 meters", "100 米以内按 5 米")
@@ -296,7 +277,7 @@ func announcerTests() {
     expectEqual(RouteAnnouncer.durationText(Int(61 * RouteAnnouncer.metersPerMinute)), "about 1 hour", "1 小时用单数，分钟按 5 分钟取整")
 }
 
-// 假的语音识别：按顺序返回准备好的结果
+// Mock speech recognizer that returns prepared results in order.
 final class FakeTranscriber: Transcriber {
     var results: [Result<String, Error>]
     private(set) var received: [Data] = []

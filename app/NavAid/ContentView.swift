@@ -15,7 +15,7 @@ struct ContentView: View {
         }
     }
 
-    // 模拟器测试用：启动参数 -startMode real 或 -startMode test 直接进入某个模式
+    // For simulator testing, launch with -startMode real or -startMode test to open a mode directly.
     private static func launchPath() -> [Bridge.Mode] {
         guard let raw = UserDefaults.standard.string(forKey: "startMode"),
               let mode = Bridge.Mode(rawValue: raw) else { return [] }
@@ -44,7 +44,7 @@ private struct HomeView: View {
                     )
                 }
             }
-            .buttonStyle(.plain)  // 不要把卡片里的文字染成链接的蓝色
+            .buttonStyle(.plain)              // Keep card text from being styled as a blue link.
             .padding()
         }
         .background(Color(.systemGroupedBackground))

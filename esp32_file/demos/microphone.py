@@ -1,4 +1,4 @@
-"""在 Thonny 中直接运行，依次录制右、左声道并检查实际 PCM 采样。"""
+"""Run directly in Thonny to record each channel and inspect the PCM samples."""
 
 import os
 import struct

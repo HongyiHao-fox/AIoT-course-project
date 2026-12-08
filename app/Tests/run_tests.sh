@@ -1,6 +1,6 @@
 #!/bin/bash
-# 在 Mac 上测试 App 的导航播报、视觉提醒和语音队列（不需要 iPhone 和 ESP32）。
-# 用法（先 conda activate AIoT，或者用 PYTHON 指定装了 fastapi 的 Python）：
+# Run the app's navigation announcements, visual alerts, and speech-queue tests on a Mac (no iPhone or ESP32 required).
+# Usage: activate the AIoT conda environment, or set PYTHON to an interpreter with pytest installed.
 #   app/Tests/run_tests.sh
 #   PYTHON=~/miniconda3/envs/AIoT/bin/python app/Tests/run_tests.sh
 set -euo pipefail
@@ -13,7 +13,7 @@ PYTHON="${PYTHON:-python}"
 BUILD="$(mktemp -d)"
 trap 'rm -rf "$BUILD"' EXIT
 
-echo "1/4 生成步行轨迹和云端回复（server/app.py，假的 Google）"
+echo "1/4 生成步行轨迹（假的 Google 地点和路线）"
 "$PYTHON" "$TESTS/walk_fixture.py" "$BUILD/walk.json"
 
 echo "2/4 编译 App 的导航、播报代码和测试"

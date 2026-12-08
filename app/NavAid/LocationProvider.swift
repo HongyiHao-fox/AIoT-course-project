@@ -11,17 +11,17 @@ final class LocationProvider: NSObject, ObservableObject {
 
     @Published private(set) var status = "Not started"
 
-    /// 收到一个可以用的新位置
+    /// Called when a usable new location is received.
     var onLocation: ((CLLocation) -> Void)?
 
-    /// 是否接受模拟出来的位置（模拟器、Xcode 模拟定位）：默认不接受，只有进入测试模式才接受
+    /// Whether simulated locations (simulator or Xcode) are accepted; enabled only in Test Mode.
     var allowSimulated = false {
         didSet {
             guard wanted, oldValue != allowSimulated else { return }
             if Self.isSimulator {
                 status = allowSimulated ? "Waiting for simulator location (Features > Location)…" : Self.realModeOnSimulator
             }
-            // 重新开始定位，马上拿一个新位置（位置不动时系统不会自己再发）
+            // Restart location updates to request a fresh fix even when the device has not moved.
             manager.stopUpdatingLocation()
             manager.startUpdatingLocation()
         }
@@ -29,7 +29,7 @@ final class LocationProvider: NSObject, ObservableObject {
 
     private static let realModeOnSimulator = "Real Mode: the simulator has no real GPS. Use an iPhone"
 
-    /// 这个位置是不是模拟出来的
+    /// Whether this location is simulated.
     static func isSimulated(_ location: CLLocation) -> Bool {
         isSimulator || location.sourceInformation?.isSimulatedBySoftware == true
     }
@@ -42,7 +42,7 @@ final class LocationProvider: NSObject, ObservableObject {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
-        manager.activityType = .otherNavigation  // 步行导航
+        manager.activityType = .otherNavigation  // Walking navigation.
         manager.distanceFilter = kCLDistanceFilterNone
         manager.pausesLocationUpdatesAutomatically = false
     }
@@ -60,14 +60,8 @@ final class LocationProvider: NSObject, ObservableObject {
         }
     }
 
-    func stop() {
-        wanted = false
-        manager.stopUpdatingLocation()
-        status = "Stopped (using the ESP32's GPS)"
-    }
-
     private func begin() {
-        // 锁屏、App 在后台时继续定位（需要 Info.plist 的 UIBackgroundModes 里有 location）
+        // Continue location updates while locked or in the background; requires the location background mode in Info.plist.
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
         manager.startUpdatingLocation()
@@ -79,7 +73,7 @@ final class LocationProvider: NSObject, ObservableObject {
         askForPreciseLocationIfNeeded()
     }
 
-    /// 用户关掉了"精确位置"时误差有几公里，没法导航：请求临时打开（每次启动只问一次）
+    /// Request temporary precise location when reduced accuracy would make navigation unusable; ask once per launch.
     private func askForPreciseLocationIfNeeded() {
         guard manager.accuracyAuthorization == .reducedAccuracy, !askedForPrecise else { return }
         askedForPrecise = true
@@ -117,7 +111,7 @@ extension LocationProvider: CLLocationManagerDelegate {
         case .ok:
             break
         case .invalid, .stale:
-            return  // 无效（精度小于 0）或缓存的旧位置
+            return  // Invalid (negative accuracy) or cached location.
         case .simulated:
             status = Self.isSimulator
                 ? Self.realModeOnSimulator
@@ -135,7 +129,7 @@ extension LocationProvider: CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         if (error as? CLError)?.code == .locationUnknown {
-            // 暂时没有位置，系统会继续尝试，不算失败
+            // The system will keep trying when no location is temporarily available; this is not a failure.
             status = Self.isSimulator
                 ? "No location yet (simulator: set one in Features > Location)"
                 : "No GPS signal yet. Go outdoors or next to a window"

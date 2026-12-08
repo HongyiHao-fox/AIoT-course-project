@@ -9,7 +9,7 @@ VISUAL_BIT = 1 << 14
 EMERGENCY_SECONDS = 1.5
 
 
-# 和 app/Tests 的 FakeTTS 一样：文字的 UTF-8 加一个 \0 反复排满，每个字 0.07 秒，8 kHz 16 位
+# Match app/Tests FakeTTS: repeat UTF-8 text plus a null byte, at 0.07 seconds per character, encoded as 8 kHz 16-bit audio.
 def fake_tts(text, seconds=None, rate=8000):
     seconds = len(text) * 0.07 if seconds is None else seconds
     count = int(seconds * rate * 2)
@@ -35,7 +35,7 @@ def write_wav(path, pcm, rate=16000, channels=1):
     path.write_bytes(header + pcm)
 
 
-# MicroPython 的 ticks_ms 系列；时间（毫秒）由测试推进
+# MicroPython ticks_ms functions; tests advance the clock in milliseconds.
 class Clock:
     def __init__(self):
         self.now = 0.0
@@ -53,8 +53,8 @@ class Clock:
         self.now += ms
 
 
-# 假的 I2S 输出：按采样率实时播放。DMA 缓冲（ibuf）满了 write 就阻塞，时钟跟着走；
-# deinit 时缓冲里还没播出去的声音就没了
+# Fake I2S output plays in real time at the sample rate. write blocks when the DMA buffer (ibuf) is full and advances the clock.
+# deinit discards audio that has not yet played.
 class Output:
     def __init__(self, clock, rate, channels, label, expected):
         self.clock = clock
@@ -96,8 +96,8 @@ class Output:
         return self.label if played >= self.expected else self.label + " (cut)"
 
 
-# ESP32-S3 上和语音有关的部分：NavAidBLE 收 RX / SPEAKER，nav_main 主循环里的紧急告警、
-# RouteSpeaker 播放和 _report_to_phone。用的都是固件里的原代码，只换掉 BLE 中断、I2S 和时钟
+# Speech-related ESP32-S3 components: NavAidBLE receives RX/SPEAKER, nav_main handles emergency alerts,
+# RouteSpeaker playback, and _report_to_phone. Reuse firmware code while replacing BLE interrupts, I2S, and the clock.
 class Board:
     def __init__(self, monkeypatch, tmp_path):
         self.clock = Clock()
@@ -128,7 +128,7 @@ class Board:
         self.reported_session = None
         self._opening = None
 
-    # 和 NavAidBLE._irq 的 IRQ_CONNECT / IRQ_DISCONNECT / IRQ_WRITE 一样
+    # Match IRQ_CONNECT, IRQ_DISCONNECT, and IRQ_WRITE handling in NavAidBLE._irq.
     def connect(self):
         nav = self.nav
         nav.conn = 1
@@ -151,7 +151,7 @@ class Board:
         if self.nav.speech is not None:
             self.nav.speech.incoming.extend(data)
 
-    # nav_main.main() 的一轮循环里和语音有关的部分
+    # Speech-related portion of one nav_main.main() loop iteration.
     def loop(self):
         urgent = self.urgent
         if urgent and not self.latched and self.emergency is None:

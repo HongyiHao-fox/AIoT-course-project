@@ -9,7 +9,7 @@ nonisolated struct Obstacle: Identifiable, Sendable {
     let confidence: Float
     let box: CGRect
 
-    // 框中心的横坐标（画面宽为 1）：小于 0.4 在左，大于 0.6 在右，中间是正前方
+    // The normalized horizontal center of the box: below 0.4 is left, above 0.6 is right, otherwise ahead.
     static let leftEdge = 0.4
     static let rightEdge = 0.6
 
@@ -25,7 +25,7 @@ nonisolated struct Obstacle: Identifiable, Sendable {
         ["left": "Left", "center": "Center", "right": "Right"][position] ?? ""
     }
 
-    // 框占画面的比例：越大一般越近
+    // Fraction of the image covered by the box; larger boxes usually indicate closer objects.
     var area: Double {
         Double(box.width * box.height)
     }
@@ -75,7 +75,7 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
         }
     }
 
-    // iPhone 摄像头的实时画面：在调用的线程上等结果
+    // Process live iPhone camera frames synchronously on the calling queue.
     func detectNow(_ pixelBuffer: CVPixelBuffer) throws -> Detection {
         try queue.sync { try run(VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])) }
     }
@@ -95,16 +95,16 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
             throw DetectorError.missingModel
         }
         let config = MLModelConfiguration()
-        config.computeUnits = .all  // 能用神经网络引擎就用
+        config.computeUnits = .all          // Use the neural engine when available.
         let model = try VNCoreMLModel(for: MLModel(contentsOf: url, configuration: config))
         let request = VNCoreMLRequest(model: model)
-        // 整张图拉伸成 640×640，输出坐标除以 640 就是在原图里的比例
+        // Resize the full image to 640×640; output coordinates divided by 640 are normalized to the source image.
         request.imageCropAndScaleOption = .scaleFill
         self.request = request
         return request
     }
 
-    // YOLO26 输出 [1, 300, 6]：x1, y1, x2, y2（以 640×640 为准）、置信度、类别编号
+    // YOLO26 outputs [1, 300, 6]: x1, y1, x2, y2 (relative to 640×640), confidence, and class ID.
     static func parse(_ output: MLMultiArray) -> [Obstacle] {
         guard output.shape.count == 3, output.shape[2].intValue == 6 else { return [] }
         func value(_ row: Int, _ column: Int) -> Double {

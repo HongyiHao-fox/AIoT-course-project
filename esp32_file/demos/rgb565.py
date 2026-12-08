@@ -1,4 +1,4 @@
-"""验证本地采集，或通过 NavAid BLE 发送指定数量的 RGB565 帧。"""
+"""Validate local capture or send a specified number of RGB565 frames over NavAid BLE."""
 
 import time
 

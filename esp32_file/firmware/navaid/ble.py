@@ -1,4 +1,4 @@
-"""NavAid BLE 服务，分别发送 JSON、16 位 PCM 和 RGB565 图像通知。"""
+"""NavAid BLE service for JSON, 16-bit PCM, and RGB565 image notifications."""
 
 import errno
 import json
@@ -30,7 +30,7 @@ DISCONNECT_TIMEOUT_MS = 1000
 
 
 def _print_received(message):
-    # App 消息带 "t"，nav.route 是路线编号。旧版云端结果没有 "t"，route 是路线详情。
+    # App messages include "t" and nav.route is a route ID; older cloud results omit "t" and use route for route details.
     if isinstance(message, dict) and "t" not in message and ("route" in message or "status" in message):
         try:
             print_navigation(message)
@@ -56,8 +56,8 @@ class NavAidBLE:
         self.mtu = 23
         self.rx_line = bytearray()
         self.speech = None
-        self.hello_pending = False  # App 发来 hello，主循环负责回复
-        self.record_pending = False  # App 发来 record，主循环当成按了一次录音键
+        self.hello_pending = False          # App sent hello; the main loop handles the reply.
+        self.record_pending = False          # App sent record; the main loop treats it as a recording-button press.
 
         self.ble = bluetooth.BLE()
         self.ble.active(True)
@@ -75,11 +75,11 @@ class NavAidBLE:
                 ((bluetooth.UUID(SERVICE), characteristics),)
             )
 
-            # 连续写入时先追加。gatts_read() 读出并清空这一级缓冲。
+            # Append consecutive writes; gatts_read() reads and clears this buffer.
             self.ble.gatts_set_buffer(self.rx, RX_BUFFER_BYTES, True)
             self.ble.gatts_set_buffer(self.speaker, 1024, True)
 
-            # 主广播包共 29 字节。0x07 表示完整的 128 位服务 UUID 列表。
+            # The primary advertising packet is 29 bytes; 0x07 marks a complete list of 128-bit service UUIDs.
             self.adv = (
                 b"\x02\x01\x06"
                 + b"\x11\x07" + bytes(bluetooth.UUID(SERVICE))
@@ -92,7 +92,7 @@ class NavAidBLE:
             raise
 
     def close(self):
-        """停止广播、断开连接并释放 BLE。"""
+        """Stop advertising, disconnect, and release BLE."""
         self.closing = True
         try:
             conn = self.conn
@@ -154,7 +154,7 @@ class NavAidBLE:
                 self.speech.incoming.extend(self.ble.gatts_read(handle))
 
     def _receive(self, chunk):
-        # 先按字节拼，整行到齐后再解码。中文字符可以跨包。
+        # Assemble bytes and decode only after a full line arrives; multibyte UTF-8 characters may span packets.
         parts = chunk.split(b"\n")
         for index, part in enumerate(parts):
             if self.rx_line is not None:
@@ -176,7 +176,7 @@ class NavAidBLE:
                     self._dispatch(message)
 
     def _dispatch(self, message):
-        # 语音控制直接写进本连接的 SpeakerStream：主循环解析后续语音之前就能看到截断位置。
+        # Write speech controls directly to this connection's SpeakerStream so the main loop sees the cutoff before parsing more audio.
         kind = message.get("t") if isinstance(message, dict) else None
         speech = self.speech
         if kind == "hello":
@@ -210,7 +210,7 @@ class NavAidBLE:
     def _send(self, handle, payload, session, alignment=1):
         if session is None:
             session = self.session
-        # MTU 默认 23，因此协商前每包最多 20 字节。
+        # The default MTU is 23, allowing at most 20 payload bytes per packet before negotiation.
         size = min(MAX_NOTIFY, self.mtu - 3)
         size -= size % alignment
         view = memoryview(payload)
@@ -224,7 +224,7 @@ class NavAidBLE:
                 except OSError as error:
                     if not error.args or error.args[0] != errno.ENOMEM or attempt == NOTIFY_RETRIES:
                         raise
-                    # TX 和 AUDIO 保留原分包。重试时 _notify 会再次检查连接会话。
+                    # Preserve existing TX and AUDIO packetization; _notify rechecks the connection session on retry.
                     time.sleep_ms(NOTIFY_RETRY_MS)
             time.sleep_ms(CHUNK_DELAY_MS)
 
@@ -233,7 +233,7 @@ class NavAidBLE:
             session = self.session
         payload = json.dumps(message).encode("utf-8") + b"\n"
         if self.incomplete_tx_session == session:
-            # 上次可能只发出了半行。先结束残行，接收端可单独解析本条消息。
+            # The previous write may have sent only a partial line; terminate it so the receiver can parse this message separately.
             payload = b"\n" + payload
         try:
             self._send(self.tx, payload, session)
@@ -243,13 +243,13 @@ class NavAidBLE:
         self.incomplete_tx_session = None
 
     def send_pcm(self, pcm, session=None):
-        # 每个 16 位样本占两个字节。PCM 原样发送，不加换行。
+        # Each 16-bit sample uses two bytes; send PCM as-is without a newline.
         if len(pcm) % 2:
             raise ValueError("PCM 缺少半个 16 位样本")
         self._send(self.audio, pcm, session, alignment=2)
 
     def send_video_chunk(self, frame, frame_id, offset, session):
-        """一次通知包含小端 uint16 帧号、帧内偏移、总长度及 RGB565 字节。"""
+        """Each notification contains a little-endian uint16 frame ID, frame offset, total length, and RGB565 bytes."""
         header = struct.pack("<HHH", frame_id, offset, len(frame))
         capacity = min(MAX_NOTIFY, self.mtu - 3) - len(header)
         count = min(capacity, len(frame) - offset)

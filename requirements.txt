@@ -1,9 +1,6 @@
--r server/requirements.txt
-
-# 测试：pytest server voice_recognized
+# Tests: app/Tests/run_tests.sh (also runs esp32_file/tests).
 pytest==9.1.1
-httpx==0.28.1
 
-# 导出 iPhone App 的 YOLO 模型：python app/export_yolo.py
+# Export the YOLO model for the iPhone app: python app/export_yolo.py.
 ultralytics==8.4.123
 coremltools==9.0

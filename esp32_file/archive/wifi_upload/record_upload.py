@@ -1,4 +1,4 @@
-"""录音上传并在串口打印识别文字及导航结果。"""
+"""Upload a recording and print the recognized text and navigation result to the serial console."""
 
 from wifi_upload.esp32_record_upload import record_and_upload
 from navaid.navigation import print_navigation
