@@ -9,6 +9,8 @@ struct Sighting {
 // During navigation, use multiple YOLO frames to alert about pedestrians, bicycles, and cars ahead.
 // Detection IDs change each frame; associate objects across frames by class and box overlap (IoU) or center distance.
 // Report only visible facts (for example, "Bicycle ahead."); do not estimate distance or collision risk.
+// A near object on one side gets a short move-away advice: on the left → "Go right.", on the right → "Go left.".
+// The center alert comes first; no advice when both sides have near objects.
 struct ObstacleAlerter {
     struct Settings {
         // Alert only if the object is centered in this frame and at least centerHits of the last confirmFrames valid frames.
@@ -38,32 +40,51 @@ struct ObstacleAlerter {
         // Match across frames when classes agree and IoU is large enough or normalized center distance is small enough.
         var matchIoU = 0.2
         var matchDistance = 0.2
+        // Side advice only for boxes at least this big (a bigger box usually means a nearer object).
+        var adviceMinArea = 0.05
+        // Minimum interval between two advices for the same direction, in seconds.
+        var sameAdviceGap: TimeInterval = 5
     }
 
     static let phrases = ["person": "Pedestrian ahead.", "bicycle": "Bicycle ahead.", "car": "Car ahead."]
+    // Move away from the object: the advice names the other side.
+    static let advice = [Zone.left: "Go right.", Zone.right: "Go left."]
+
+    enum Zone {
+        case left, center, right
+    }
 
     private struct Track {
         let label: String
         var box: CGRect
         var lastSeen: TimeInterval
-        var hits: [(time: TimeInterval, center: Bool)] = []
+        // zone is nil when the object was not seen in that frame.
+        var hits: [(time: TimeInterval, zone: Zone?)] = []
         var announced = false
         var lastAlert: TimeInterval?
         var outsideFrames = 0
         var outsideSince: TimeInterval?
+        // Side advice, tracked separately from the center alert.
+        var advisedZone: Zone?
+        var lastAdvice: TimeInterval?
+        var awayFrames = 0
+        var awaySince: TimeInterval?
     }
 
     var settings = Settings()
     private var tracks: [Track] = []
     private var lastFrame: TimeInterval?
     private var lastLabelAlert: [String: TimeInterval] = [:]
+    private var lastAdviceAlert: [Zone: TimeInterval] = [:]
 
+    // Test hook: tracking must be empty once navigation ends.
     var trackCount: Int { tracks.count }
 
     mutating func reset() {
         tracks = []
         lastFrame = nil
         lastLabelAlert = [:]
+        lastAdviceAlert = [:]
     }
 
     // Process a frame; time is when it was fully received and now is the current time. Returns at most one alert.
@@ -99,12 +120,23 @@ struct ObstacleAlerter {
             record(&track, visible: true, at: time)
             tracks.append(track)
         }
-        tracks.removeAll { !$0.announced && time - $0.lastSeen > settings.forget }
-        return alert(at: time)
+        tracks.removeAll { !$0.announced && $0.advisedZone == nil && time - $0.lastSeen > settings.forget }
+        return alert(at: time) ?? advise(at: time)
     }
 
-    private func isCenter(_ box: CGRect) -> Bool {
-        Obstacle.position(midX: Double(box.midX)) == "center"
+    static func zone(_ box: CGRect) -> Zone {
+        switch Obstacle.position(midX: Double(box.midX)) {
+        case "left": return .left
+        case "right": return .right
+        default: return .center
+        }
+    }
+
+    // Seen in the given zone in at least centerHits of the recent frames, and in that zone in the last one.
+    private func confirmed(_ track: Track, in zone: Zone, at time: TimeInterval) -> Bool {
+        guard track.hits.last?.zone == zone else { return false }
+        let recent = track.hits.filter { time - $0.time <= settings.confirmSpan }
+        return recent.filter { $0.zone == zone }.count >= settings.centerHits
     }
 
     private func isClearlyOutside(_ box: CGRect) -> Bool {
@@ -112,10 +144,22 @@ struct ObstacleAlerter {
         return x < Obstacle.leftEdge - settings.leaveMargin || x > Obstacle.rightEdge + settings.leaveMargin
     }
 
+    // Clearly left the advised side, with the same margin as the center alert.
+    private func isClearlyAway(_ box: CGRect, from zone: Zone) -> Bool {
+        let x = Double(box.midX)
+        switch zone {
+        case .left: return x > Obstacle.leftEdge + settings.leaveMargin
+        case .right: return x < Obstacle.rightEdge - settings.leaveMargin
+        case .center: return isClearlyOutside(box)
+        }
+    }
+
     private func record(_ track: inout Track, visible: Bool, at time: TimeInterval) {
-        let center = visible && isCenter(track.box)
-        track.hits.append((time, center))
+        let zone = visible ? Self.zone(track.box) : nil
+        let center = zone == .center
+        track.hits.append((time, zone))
         if track.hits.count > settings.confirmFrames { track.hits.removeFirst(track.hits.count - settings.confirmFrames) }
+        recordAdvice(&track, visible: visible, zone: zone, at: time)
         guard track.announced else { return }
         if !visible || isClearlyOutside(track.box) {
             track.outsideFrames += 1
@@ -132,12 +176,27 @@ struct ObstacleAlerter {
         }
     }
 
+    // An advised object counts as gone from its side after leaveFrames frames and leaveTime seconds away from it or unseen.
+    private func recordAdvice(_ track: inout Track, visible: Bool, zone: Zone?, at time: TimeInterval) {
+        guard let advised = track.advisedZone else { return }
+        if !visible || isClearlyAway(track.box, from: advised) {
+            track.awayFrames += 1
+            track.awaySince = track.awaySince ?? time
+        } else if zone == advised {
+            track.awayFrames = 0
+            track.awaySince = nil
+        }
+        if track.awayFrames >= settings.leaveFrames, let since = track.awaySince, time - since >= settings.leaveTime {
+            track.advisedZone = nil
+            track.awayFrames = 0
+            track.awaySince = nil
+        }
+    }
+
     private mutating func alert(at time: TimeInterval) -> String? {
         var best: Int?
         for (index, track) in tracks.enumerated() where !track.announced {
-            guard track.hits.last?.center == true else { continue }
-            let recent = track.hits.filter { time - $0.time <= settings.confirmSpan }
-            guard recent.filter(\.center).count >= settings.centerHits else { continue }
+            guard confirmed(track, in: .center, at: time) else { continue }
             if let last = track.lastAlert, time - last < settings.cooldown { continue }
             if let last = lastLabelAlert[track.label], time - last < settings.sameLabelGap { continue }
             if best == nil || Self.area(track.box) > Self.area(tracks[best!].box) { best = index }
@@ -147,9 +206,7 @@ struct ObstacleAlerter {
         lastLabelAlert[label] = time
         // Same-class objects confirmed in the center in this frame count as announced together.
         for index in tracks.indices where tracks[index].label == label && !tracks[index].announced {
-            let track = tracks[index]
-            let recent = track.hits.filter { time - $0.time <= settings.confirmSpan }
-            if index == best || (track.hits.last?.center == true && recent.filter(\.center).count >= settings.centerHits) {
+            if index == best || confirmed(tracks[index], in: .center, at: time) {
                 tracks[index].announced = true
                 tracks[index].lastAlert = time
                 tracks[index].outsideFrames = 0
@@ -157,6 +214,35 @@ struct ObstacleAlerter {
             }
         }
         return Self.phrases[label]
+    }
+
+    // Side advice for the biggest near object confirmed on one side. Nothing when both sides have near objects in this frame.
+    private mutating func advise(at time: TimeInterval) -> String? {
+        let near = tracks.filter { $0.lastSeen == time && Self.area($0.box) >= settings.adviceMinArea }
+        let busy = Set(near.compactMap { $0.hits.last?.zone })
+        if busy.contains(.left) && busy.contains(.right) { return nil }
+        var best: Int?
+        var bestZone: Zone?
+        for (index, track) in tracks.enumerated() where track.advisedZone == nil && Self.area(track.box) >= settings.adviceMinArea {
+            guard let zone = track.hits.last?.zone, zone != .center, confirmed(track, in: zone, at: time) else { continue }
+            if let last = track.lastAdvice, time - last < settings.cooldown { continue }
+            if let last = lastAdviceAlert[zone], time - last < settings.sameAdviceGap { continue }
+            if best == nil || Self.area(track.box) > Self.area(tracks[best!].box) {
+                best = index
+                bestZone = zone
+            }
+        }
+        guard best != nil, let zone = bestZone else { return nil }
+        lastAdviceAlert[zone] = time
+        // Every near object confirmed on the same side counts as advised together.
+        for index in tracks.indices where tracks[index].advisedZone == nil && Self.area(tracks[index].box) >= settings.adviceMinArea
+            && confirmed(tracks[index], in: zone, at: time) {
+            tracks[index].advisedZone = zone
+            tracks[index].lastAdvice = time
+            tracks[index].awayFrames = 0
+            tracks[index].awaySince = nil
+        }
+        return Self.advice[zone]
     }
 
     // Pair objects of the same class by center distance, using each box at most once.

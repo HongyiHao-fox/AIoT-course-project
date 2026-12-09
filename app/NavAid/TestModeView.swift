@@ -4,7 +4,6 @@ struct TestModeView: View {
     @ObservedObject private var bridge = Bridge.shared
     @State private var testDestination = ""
     @State private var testSpeech = "In 20 meters, turn left."
-    @State private var showSettings = false
     // For simulator testing, launch with -openPhoneCamera YES to open the camera directly.
     @State private var showPhoneCamera = UserDefaults.standard.bool(forKey: "openPhoneCamera")
 
@@ -17,8 +16,10 @@ struct TestModeView: View {
             } header: {
                 Text("Location")
             } footer: {
-                Text("Test Mode also accepts locations simulated with Xcode's location button at the bottom; Real Mode does not.")
+                Text("Test Mode also accepts locations simulated with Xcode's location button at the bottom; the main screen does not.")
             }
+
+            SpeakerTestSection(bridge: bridge)
 
             Section {
                 TextField("Text to speak", text: $testSpeech)
@@ -75,11 +76,49 @@ struct TestModeView: View {
             }
         }
         .navigationTitle("Test Mode")
-        .toolbar { SettingsButton(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
-        // Use a sheet instead of full screen so Test Mode does not disappear and trigger leaveMode().
+        // Use a sheet instead of full screen so Test Mode does not disappear and switch back to Real Mode.
         .sheet(isPresented: $showPhoneCamera) { PhoneCameraView() }
         .onAppear { bridge.enter(.test) }
-        .onDisappear { bridge.leaveMode() }
+        .onDisappear { bridge.enter(.real) }
+    }
+}
+
+/// Speaker test: the ESP32 says "Go left" / "Go right". Only the ESP32 plays it, never the iPhone.
+private struct SpeakerTestSection: View {
+    let bridge: Bridge
+    @ObservedObject var ble: BLEManager
+
+    init(bridge: Bridge) {
+        self.bridge = bridge
+        ble = bridge.ble
+    }
+
+    var body: some View {
+        Section {
+            HStack(spacing: 12) {
+                Button {
+                    bridge.speakOnESP32("Go left.")
+                } label: {
+                    Label("Go Left", systemImage: "arrow.left")
+                        .frame(maxWidth: .infinity)
+                }
+                Button {
+                    bridge.speakOnESP32("Go right.")
+                } label: {
+                    Label("Go Right", systemImage: "arrow.right")
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            // Two buttons in one row: without a bordered style, the whole row would act as one button.
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(!ble.isReady || !ble.hasSpeaker)
+        } header: {
+            Text("Speaker Test")
+        } footer: {
+            Text(!ble.isReady ? "Connect the ESP32 first."
+                 : ble.hasSpeaker ? "The ESP32's speaker says \"Go left\" or \"Go right\". The iPhone stays silent."
+                 : "This ESP32 firmware has no speaker characteristic.")
+        }
     }
 }

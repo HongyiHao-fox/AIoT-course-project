@@ -32,6 +32,9 @@ nonisolated struct Obstacle: Identifiable, Sendable {
 }
 
 nonisolated final class ObstacleDetector: @unchecked Sendable {
+    // Shared so the Core ML model is loaded once; all requests run on the serial queue below.
+    static let shared = ObstacleDetector()
+
     static let modelName = "yolo26s"
     static let inputSize: Double = 640
     static let minConfidence: Float = 0.35
