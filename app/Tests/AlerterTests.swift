@@ -101,6 +101,54 @@ func alerterTests() {
     print("  行人、汽车、狗、很小的自行车：\(describe(said))")
     expectEqual(said.map(\.1), ["Pedestrian ahead.", "Car ahead."], "只提醒行人、自行车、汽车；太小的框不算")
 
+    section("场景 2b：左右两边很近的目标，提醒往另一边走")
+    // 0.25 × 0.4 = 10% 的画面，算近；默认的 0.16 × 0.3 = 4.8%，不到 5%，不给方向建议
+    func near(_ label: String, _ x: Double) -> Sighting { thing(label, x: x, width: 0.25, height: 0.4) }
+
+    alerter = ObstacleAlerter()
+    said = feed(&alerter, (0...9).map { (Double($0), [near("person", 0.2)]) })
+    print("  很近的行人一直在左边：\(describe(said))")
+    expectEqual(said.map(\.1), ["Go right."], "左边有人：说一次 Go right.")
+    expectEqual(said.first?.0, 1, "第二次在左边（2/3 帧）时提醒")
+
+    alerter = ObstacleAlerter()
+    said = feed(&alerter, (0...4).map { (Double($0), [near("car", 0.8)]) })
+    print("  很近的汽车在右边：\(describe(said))")
+    expectEqual(said.map(\.1), ["Go left."], "右边有车：说 Go left.")
+
+    alerter = ObstacleAlerter()
+    said = feed(&alerter, (0...4).map { (Double($0), [thing("person", x: 0.2)]) })
+    print("  左边的行人框很小（4.8%，可能在远处）：\(describe(said))")
+    expectEqual(said.count, 0, "太远（框太小）不给方向建议")
+
+    alerter = ObstacleAlerter()
+    said = feed(&alerter, (0...4).map { (Double($0), [near("dog", 0.2)]) })
+    print("  左边很近的狗：\(describe(said))")
+    expectEqual(said.count, 0, "只对行人、自行车、汽车给方向建议")
+
+    alerter = ObstacleAlerter()
+    said = feed(&alerter, (0...4).map { (Double($0), [near("person", 0.2), near("bicycle", 0.8)]) })
+    print("  左边有人，右边有自行车：\(describe(said))")
+    expectEqual(said.count, 0, "两边都有东西：不指挥往哪边走")
+
+    alerter = ObstacleAlerter()
+    said = feed(&alerter, (0...4).map { (Double($0), [near("bicycle", 0.5), near("person", 0.2)]) })
+    print("  中间有自行车，左边有人：\(describe(said))")
+    expectEqual(said.map(\.1), ["Bicycle ahead.", "Go right."], "先说前方的，下一帧再说方向")
+    expectEqual(said.map(\.0), [1, 2], "一帧最多说一句")
+
+    alerter = ObstacleAlerter()
+    said = feed(&alerter, (0...3).map { (Double($0), [near("person", 0.2)]) } + (4...11).map { (Double($0), []) }
+        + (12...14).map { (Double($0), [near("person", 0.2)]) })
+    print("  左边的人离开 8 秒后又出现：\(describe(said))")
+    expectEqual(said.map(\.0), [1, 13], "离开后重新出现可以再提醒")
+
+    alerter = ObstacleAlerter()
+    said = feed(&alerter, [(0, [near("person", 0.2)]), (1, [near("person", 0.2)]), (2, [near("person", 0.5)]),
+        (3, [near("person", 0.2)]), (4, [near("person", 0.2)])])
+    print("  左边的人往中间晃了一帧又回去：\(describe(said))")
+    expectEqual(said.map(\.1), ["Go right."], "一帧不算离开，不重复说")
+
     section("场景 2：只在导航进行中提醒（SpeechCenter）")
     let rig = VoiceRig(phone: false)
     let frames = [(0.0, bike(0.5)), (1.0, bike(0.5)), (2.0, bike(0.5))]

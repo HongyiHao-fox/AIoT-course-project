@@ -44,11 +44,12 @@ final class Bridge: ObservableObject {
     @Published private(set) var obstacles: [Obstacle] = []
     @Published private(set) var cameraStatus = "No video received from the ESP32 yet"
 
-    enum Mode: String, Hashable {
+    // The app starts in Real Mode; Test Mode is only reachable from Settings.
+    enum Mode {
         case real, test
     }
 
-    @Published private(set) var mode: Mode?
+    @Published private(set) var mode = Mode.real
 
     // Say Destination button state; nil means enabled, otherwise show the recording progress.
     @Published private(set) var recordingStatus: String?
@@ -75,7 +76,7 @@ final class Bridge: ObservableObject {
         )
     }
     private let transcriber: Transcriber = AppleTranscriber()
-    private let detector = ObstacleDetector()
+    private let detector = ObstacleDetector.shared
     private var detecting = false
     private var lastObstacleSummary: String?
     private var gpsInFlight = false
@@ -109,6 +110,7 @@ final class Bridge: ObservableObject {
         setUpVoice()
         location.onLocation = { [weak self] fix in self?.receivePhoneLocation(fix) }
         location.start()
+        addLog("Real Mode: using only the real ESP32 and real GPS")
     }
 
     private func setUpVoice() {
@@ -280,23 +282,19 @@ final class Bridge: ObservableObject {
 
     // MARK: - UI actions
 
-    /// Enter Real Mode or Test Mode.
+    /// Switch between Real Mode (the default) and Test Mode. Switching to the current mode does nothing.
     func enter(_ newMode: Mode) {
+        guard mode != newMode else { return }
         mode = newMode
         switch newMode {
         case .real:
             // Real Mode does not accept simulated locations.
             location.allowSimulated = false
-            addLog("Entered Real Mode: using only the real ESP32 and real GPS")
+            addLog("Back to Real Mode: using only the real ESP32 and real GPS")
         case .test:
             location.allowSimulated = true
             addLog("Entered Test Mode")
         }
-    }
-
-    /// Return to the home screen.
-    func leaveMode() {
-        mode = nil
     }
 
     /// End navigation, clear the route, and remove queued or in-flight speech.
@@ -351,7 +349,7 @@ final class Bridge: ObservableObject {
 
     /// Enter a destination directly without recording on the ESP32 (for testing).
     func sendTestDestination(_ text: String) {
-        guard mode != .real else { return }
+        guard mode == .test else { return }
         addLog("Test destination: \(text)")
         navigateLocally { try await $0.setDestination(heard: text) }
     }
@@ -392,6 +390,12 @@ final class Bridge: ObservableObject {
     /// Speak text in Test Mode.
     func speak(_ text: String) {
         voice.sayTest(text)
+    }
+
+    // Speaker test in Test Mode: played only by the ESP32 speaker, never on the iPhone.
+    func speakOnESP32(_ text: String) {
+        addLog("Speaker test: \(text)")
+        voice.sayOnDeviceOnly(text)
     }
 
     private func logSpeechEvent(_ message: [String: Any]) {

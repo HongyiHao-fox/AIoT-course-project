@@ -17,11 +17,10 @@ ESP32 ──蓝牙──▶ iPhone App ──HTTPS──▶ Google 地点搜索 
 
 | 文件夹 | 内容 |
 |---|---|
-| `app/` | iPhone App（SwiftUI，iOS 17），有 Real Mode（真实模式）和 Test Mode（测试模式）；Mac 上的测试在 `app/Tests/` |
-| `esp32_file/` | ESP32 程序（MicroPython），说明见 `esp32_file/README.md` |
+| `app/` | iPhone App（SwiftUI，iOS 17）。打开后直接进入 Real Mode（真实模式），Test Mode（测试模式）藏在 Settings 里；Mac 上的测试在 `app/Tests/` |
+| `esp32_file/` | ESP32 程序（MicroPython），说明见 `esp32_file/README.md`。`esp32_file/host/` 是在电脑上运行的雷达危险等级模型脚本，把 `model.pth` 放进去（不在 git 里） |
 | `docs/ble_protocol.md` | ESP32 和 iPhone 之间的蓝牙协议 |
 | `docs/WORKLOG.md` | 工作记录、测试结果和待办 |
-| `rader_data/` | 雷达危险等级模型的脚本和权重（在电脑上运行） |
 | `legacy/cloud/` | 以前的云端网站（FastAPI、faster-whisper、Cloud Run），已经不用 |
 
 ## 安装
@@ -42,9 +41,9 @@ pip install -r requirements.txt
    ```
 2. 用 Xcode 打开 `app/NavAid.xcodeproj`，选你的 iPhone，按 ⌘R。
 3. App 右上角「Settings」里填 Google API Key。
-4. App 需要真的 ESP32 和真的 iPhone。以前的模拟 ESP32 放在 `app/legacy/simulation/`，不再编译进 App。「Test Mode」里也可以手动输入目的地。
+4. App 打开后直接进入 Real Mode，需要真的 ESP32 和真的 iPhone。「Test Mode」藏在右上角齿轮 Settings → Test Mode 里：可以手动输入目的地、使用 Xcode 的模拟位置、选择或断开 ESP32、查看记录；离开后 App 回到 Real Mode。以前的模拟 ESP32 放在 `legacy/app/simulation/`，不再编译进 App。
 
-一块 ESP32 同一时间只能连一台手机。要换人用时，在 App 里点「Disconnect (let a teammate use it)」。
+一块 ESP32 同一时间只能连一台手机。要换人用时，打开 Settings → Test Mode，点「Disconnect (let a teammate use it)」。
 
 ## 测试
 

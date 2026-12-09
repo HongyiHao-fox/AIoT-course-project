@@ -8,7 +8,7 @@ nonisolated final class PhoneCamera: NSObject, AVCaptureVideoDataOutputSampleBuf
     var onError: (@Sendable (String) -> Void)?
 
     private let queue = DispatchQueue(label: "navaid.phone-camera")
-    private let detector = ObstacleDetector()
+    private let detector = ObstacleDetector.shared
     private var configured = false
 
     func start() {
@@ -152,12 +152,7 @@ struct PhoneCameraView: View {
                     if model.obstacles.isEmpty {
                         Text("No obstacles detected").foregroundStyle(.secondary)
                     }
-                    ForEach(model.obstacles.prefix(6)) { obstacle in
-                        LabeledContent(
-                            obstacle.name,
-                            value: "\(obstacle.positionName) · \(Int(obstacle.confidence * 100))%"
-                        )
-                    }
+                    ObstacleRows(obstacles: model.obstacles, limit: 6)
                 }
             }
             .navigationTitle("iPhone Camera Detection")

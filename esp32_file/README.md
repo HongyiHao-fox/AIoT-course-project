@@ -104,33 +104,16 @@ afconvert -f WAVE -d LEI16@16000 -c 1 danger.aiff emergency_warning.wav
 
 ## App 对接用 BLE 接口表
 
-ESP32 广播名为 `NavAid`。手机按服务 UUID `ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4` 扫描并连接。该服务包含以下五个 GATT 特征。
-
-| 特征 | UUID | 方向和操作 | 数据格式 |
-| --- | --- | --- | --- |
-| `VIDEO` | `67B1D4F3-E28C-48B6-9C13-4D96B137F470` | ESP32 → App，Notify | 每次通知是一段 RGB565 图像，开头有 6 字节包头。ESP32 在连接后自动发送。 |
-| `TX` | `81E9E9B4-88EE-46F0-BB3F-BB276BBB7939` | ESP32 → App，Notify | UTF-8 JSON，每条以 LF（`0A`）结束。先跨通知拼出完整一行再解析。 |
-| `AUDIO` | `72AF6DDF-3A78-489A-8D63-D5432587E214` | ESP32 → App，Notify | 原始 PCM，16 kHz、16 位小端、有符号、单声道。按通知顺序拼接。 |
-| `RX` | `B1563454-43C7-4E07-AC64-5E5B8706901C` | App → ESP32，Write 或 Write Without Response | 导航结果、`hello`、`speech_cancel` 等单行 UTF-8 JSON，末尾追加 LF。可分包写入，默认每条最多 32 KiB。 |
-| `SPEAKER` | `1314016D-65DB-4D72-929F-119DEE8B1BEA` | App → ESP32，Write 或 Write Without Response | 每句话以 `NVSP`、UInt16 编号、UInt16 采样率、UInt32 PCM 字节数开头，再接有符号 16 位单声道 PCM。整数和采样均为小端。编号高 2 位是类别（0 路线，1 视觉提醒），只在 App 发过 hello v2 后生效。 |
-
+ESP32 广播名为 `NavAid`，手机按服务 UUID `ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4` 扫描并连接。服务里五个 GATT 特征（`VIDEO`、`TX`、`AUDIO`、`RX`、`SPEAKER`）的 UUID、方向和数据格式见 [docs/ble_protocol.md](../docs/ble_protocol.md#bluetooth-setup)。
 ### 路线语音播放与延迟测试
 
-在 NavAid 的 Test Mode 里，Route Speech 区点 Speak（默认句子 "In 20 meters, turn left."，App 用 en-US 声音合成）。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后路线语音从句首重播。断线时清除旧连接的语音。
+在 NavAid 右上角 Settings → Test Mode 里，Route Speech 区点 Speak（默认句子 "In 20 meters, turn left."，App 用 en-US 声音合成）。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后路线语音从句首重播。断线时清除旧连接的语音。
 
 测约 6 秒的一句话时，从点 Speak 计时到实际听到第一个字，记录秒数。8000 Hz 单声道 16 位的 6 秒语音包含 96,000 字节。若 App 提示固件没有扬声器特征，可以关闭再打开 iPhone 蓝牙并重连。解析器的电脑测试可在 `esp32_file/firmware/` 中运行 `python -c "from navaid import speaker_stream; speaker_stream.verify_parser()"`。
 
 ### 语音优先级（协议 v2）
 
-优先级从高到低：板端紧急告警 → 路线指令 → 视觉提醒（"Pedestrian ahead." / "Bicycle ahead." / "Car ahead."）。App 连上后在 RX 发 `{"t":"hello","v":2}`，板端从 TX 回同样的消息，之后：
-
-- 路线片段排到所有还没开始播的视觉片段前面。视觉片段收齐后等了 2.5 秒（`VISUAL_MAX_WAIT_MS`）还没开始播，就丢掉。
-- `{"t":"speech_cancel","ids":[…]}`：这些片段不播；正在播的马上停（路线变了、换目的地、结束导航）。
-- `{"t":"speech_cancel","id":X,"sent":N}`：App 停发了正在传输的片段 X，它（含片头）只发了 N 字节，后面的字节属于下一句。解析器在第 N 字节结束 X，下一句照常解析。App 在这条 RX 被确认之前不会再写 SPEAKER，所以截断位置总是先到。
-- 紧急告警或按键录音时：停止输出，丢掉视觉片段，路线片段留着，之后从句首重播。
-- 板端用 TX 报告 `{"t":"speech","id":…,"state":"play"|"done"|"drop"}` 和 `{"t":"emergency","on":…}`。
-
-兼容性：旧 App 不发 hello，板端把所有片段当路线语音，按到达顺序播放，不发 `speech` / `emergency` 消息，和改动前一样。新 App 连旧固件收不到 hello 回复，就不会中途停发、不会发 `speech_cancel`。
+优先级从高到低：板端紧急告警 → 路线指令 → 视觉提醒。握手、`speech_cancel`、截断位置、过期规则以及新旧版本的兼容见 [docs/ble_protocol.md](../docs/ble_protocol.md#speech-priority-and-cancelling-protocol-v2)。固件里的实现在 `navaid/speaker_stream.py`、`drivers/speaker.py`、`navaid/ble.py` 的 `_dispatch` 和 `nav_main._report_to_phone`。
 
 电脑上的测试（需要 pytest）：
 
@@ -155,20 +138,7 @@ python -m pytest -q esp32_file/tests
 
 ### VIDEO 通知格式与组帧
 
-| 字节位置（从 0 开始） | 字段 | 含义 |
-| --- | --- | --- |
-| 0–1 | `frame_id` | 小端 UInt16 帧号，65535 之后回到 0。 |
-| 2–3 | `offset` | 小端 UInt16，本段图像数据在帧内的字节偏移。首包为 0。 |
-| 4–5 | `total` | 小端 UInt16，整帧长度，当前固定为 38400（160 × 120 × 2）。 |
-| 6 至末尾 | `payload` | 摄像头输出的原始 RGB565 字节。像素的两个字节沿用摄像头驱动的顺序。 |
-
-整条通知最多 `min(MTU - 3, 180)` 字节。以 180 字节的通知为例，首包包头 `01 00 00 00 00 96` 表示帧号 1、偏移 0、整帧 38400 字节。本包携带 174 字节图像，下一包应为 `01 00 AE 00 00 96`。接收端按每次通知的实际长度减 6 计算载荷长度。
-
-1. 从 `offset == 0` 开始一帧。刚订阅时可能先收到帧中间的包，等下一帧首包即可。
-2. 仅追加帧号相同、`offset == 已缓存字节数` 的载荷。通知长度须大于 6，`total == 38400`，且 `offset + 载荷长度 <= total`。发现缺段或越界时丢弃半帧，遇到新首包重新组帧。
-3. 连续收满 38400 字节后，将整帧按 160 × 120 RGB565 转成可显示的图像。断线时清空缓存。真机联调时可用已知红、蓝色块确认像素字节序。
-
-iOS 工程中，在 `BLEProtocol.swift` 增加 VIDEO UUID，在 `BLEManager.swift` 的 `discoverCharacteristics` 列表加入 VIDEO，发现后调用 `setNotifyValue(true, for:)`。在 `didUpdateValueFor` 按 VIDEO UUID 将整条通知的 `Data` 送入上述组帧逻辑即可，无需向 RX 写启动命令。
+包头字段、组帧规则和接收端处理见 [docs/ble_protocol.md](../docs/ble_protocol.md#camera-video-video)。整条通知最多 `min(MTU - 3, 180)` 字节，接收端按每次通知的实际长度减 6 计算载荷长度。真机联调时可用已知红、蓝色块确认像素字节序。
 
 ## I2S 麦克风
 

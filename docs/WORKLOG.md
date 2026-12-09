@@ -1,4 +1,4 @@
-# 工作记录（下次从这里接着做）
+# 工作记录
 
 最后更新：2026-12-07
 
@@ -82,6 +82,14 @@ iPhone App（app/NavAid）
 - 保留：`heard` / `dest` / `nav` 照样发给板子（串口里看导航进度）
 - 测试：Swift 237 项、固件 35 项全部通过，模拟器编译没有警告；`docs/ble_protocol.md`、`esp32_file/README.md` 已更新
 
+### YOLO 左右方向建议（2026-12-08）
+
+- `ObstacleAlerter`：导航中，很近的行人、自行车、汽车（框 ≥ 画面 5%，最近 3 帧有 2 帧在同一边）在左边 → "Go right."，在右边 → "Go left."
+- 同一个目标离开那一边之前只说一次（冷却 10 秒），同一方向两次至少隔 5 秒；两边都有近的目标时不说；前方提醒（"Bicycle ahead."）优先，一帧最多一句
+- 走现有的视觉提醒通道（优先级低于路线语音和紧急告警，过期不播）；固件不用改
+- 测试：场景 2b 8 种情况；Swift 247 项、固件 36 项全部通过，模拟器编译通过
+- 还没在真机上试；左右按 ESP32 画面判断，假设摄像头朝前、画面没有镜像
+
 ### 固件回到 d24f034，App 重新清理云端（2026-12-08）
 
 - 12-07 的提交 `2bf9a15` 被 `git reset --hard` 丢掉了。固件保持队友的 `d24f034`（fix inmp441），板子不用重新上传
@@ -118,11 +126,13 @@ iPhone App（app/NavAid）
 2. **真机试模块 2**：按「说目的地」，说 "Take me to the Butler Library"（麦克风现在是 INMP441 左声道）
 3. ~~告诉队友固件这次改了~~（12-08：固件回到 d24f034，这一条不做了；板上的 `navaid/navigation.py` 不要删）
    - 还没决定：v1 兼容代码（App 兼容旧固件、固件兼容旧 App）。所有板子都刷新固件以后可以删
-4. **代码检查（12-07）第 3 步：合并重复**：
-   - `rader_data/` 和 `esp32_file/host/dual_radar.py` + `firmware/risk/` 内容一样；两边的模型路径都不对（模型只在 `rader_data/model.pth`）
-   - `demos/record_left.py` 复制了 `drivers/microphone.record_wav`
-   - 下面 12-04「代码检查」里的界面和代码重复（两个 Navigation 分区、`DeviceStatusRow`、障碍物列表、`MapsError`、两个 `ObstacleDetector`）
-5. **代码检查（12-07）第 4 步：小清理**：`SpeechQueue.isIdle` 没人用；`ObstacleAlerter.trackCount` 只有测试用；`NavAidBLE(on_navigation=)` 没人传；`_send_record_state` 的 `**fields` 用不到；`esp32_file/README.md` 还写着默认右声道
+4. ~~**代码检查（12-07）第 3 步：合并重复**~~（12-08 已清理）：
+   - 删除 `rader_data/`（和 `esp32_file/host/dual_radar.py`、`firmware/risk/` 重复）；模型文件 `model.pth` 移到 `esp32_file/host/`，现在 `host/dual_radar.py` 能找到它
+   - 删除 `demos/record_left.py`（复制了 `drivers/microphone.record_wav`）和 `archive/risk_prototype/physics_features.py`
+   - 障碍物列表合并成 `ObstacleRows`；两处共用 `ObstacleDetector.shared`，YOLO 模型只加载一份
+   - `esp32_file/README.md` 里和 `docs/ble_protocol.md` 重复的 UUID 表、VIDEO 组帧、语音优先级改成链接
+   - 还剩：`TestModeView` 里有两个都叫「Navigation」的分区（`NavigationInfoSection` 和状态区）。`DeviceStatusRow` 已不存在，`MapsError` 现在没有重复了（`CloudError` 只在 `legacy/` 里）
+5. ~~**代码检查（12-07）第 4 步：小清理**~~（12-08 已清理）：删除 `SpeechQueue.isIdle`、`NavAidBLE(on_navigation=)` 参数、`_send_record_state` 的 `**fields`、过时的 `FEATURE_NAMES`；`ObstacleAlerter.trackCount` 保留（它是测试「到达时清空跟踪」的唯一办法）；`esp32_file/README.md` 的「默认右声道」指的是 `demos/microphone.py`，是对的
 6. 告诉队友（固件这次按需求改了）：
    - `navaid/speaker_stream.py`：`cut`、`cancel`、`version`；`navaid/ble.py`：`_dispatch`（hello、speech_cancel）
    - `drivers/speaker.py`：路线 / 视觉两类片段、`interrupt()`、视觉片段最多等 2.5 秒、播放事件
@@ -151,7 +161,16 @@ iPhone App（app/NavAid）
   - 启动参数 `-simulateDevice` 也没有了
 - 保留的：
   - 测试模式仍然接受 Xcode 底部定位按钮模拟的位置，真实模式不接受
-  - 启动参数 `-startMode`、`-openPhoneCamera` 还在
+  - 启动参数 `-startMode settings`（打开 Settings）、`-startMode test`（再进 Test Mode）、`-openPhoneCamera YES`（Test Mode 里直接打开 iPhone 摄像头）还在，模拟器测试用
+
+## 重做主界面（2026-12-08）
+
+- App 只有一个主界面（原来的 Real Mode：「Reconnect」「Say Destination」两个大按钮），启动后直接进入，不再有选模式的首页（`HomeView`、`ModeCard` 已删）
+- Test Mode 藏在 Settings（右上角齿轮）最下面的「Test Mode」，在 Settings 的导航栈里打开；里面不再有自己的齿轮按钮
+- `Bridge.mode` 从启动起就是 `.real`（不用等界面出现）；`enter(.test)` / `enter(.real)` 重复调用没有副作用。打开 Test Mode 进入测试模式，离开 Test Mode 或关掉 Settings 就回到 Real Mode（模拟位置立刻不再接受）
+- 删除 `leaveMode()`；`-startMode real` 不再需要
+- 在模拟器上用 `xcodebuild` 编译、启动并截图确认：启动是主界面，Settings 里有 Test Mode，`-startMode test` 能进 Test Mode，日志依次是 Real Mode → Entered Test Mode
+- 换人用 ESP32（Disconnect）和选设备（Choose Device）现在要进 Settings → Test Mode，主界面没有这两个入口
 
 ## 代码检查（2026-12-04，还没改）
 

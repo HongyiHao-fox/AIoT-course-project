@@ -11,17 +11,16 @@ ESP32 ──Bluetooth──▶ iPhone app ──HTTPS──▶ Google Places + R
 ```
 
 - **ESP32**: records the destination, streams 160×120 video, plays the speech the iPhone sends, and gives its own emergency warning when the radar or ultrasonic sensors see something very close.
-- **iPhone app**: recognizes the recording on the phone (Apple Speech, en-US), finds the place and a walking route with Google, follows the user's progress with the iPhone GPS, detects obstacles in the ESP32 video with YOLO, and turns directions and obstacle alerts into English speech for the ESP32 speaker. Priority: ESP32 emergency > route > obstacle alerts.
+- **iPhone app**: recognizes the recording with Apple's en-US speech recognition, finds the place and a walking route with Google, follows the user's progress with the iPhone GPS, detects obstacles in the ESP32 video with YOLO, and turns directions and obstacle alerts into English speech for the ESP32 speaker. Priority: ESP32 emergency > route > obstacle alerts.
 
 ## Folders
 
 | Folder | Contents |
 |---|---|
-| `app/` | iPhone app (SwiftUI, iOS 17) with a Real Mode and a Test Mode; Mac tests in `app/Tests/` |
-| `esp32_file/` | ESP32 code (MicroPython), see `esp32_file/README.md` |
+| `app/` | iPhone app (SwiftUI, iOS 17). It opens straight into Real Mode; Test Mode is under Settings. Mac tests in `app/Tests/` |
+| `esp32_file/` | ESP32 code (MicroPython), see `esp32_file/README.md`. `esp32_file/host/` has the radar risk model script to run on a computer; put its `model.pth` there (not in git) |
 | `docs/ble_protocol.md` | Bluetooth protocol between the ESP32 and the iPhone |
 | `docs/WORKLOG.md` | Work log, test results and to-do list |
-| `rader_data/` | Radar risk model script and weights (run on a computer) |
 | `legacy/cloud/` | The old cloud server (FastAPI, faster-whisper, Cloud Run). No longer used |
 
 ## Install
@@ -42,17 +41,25 @@ You also need a Google Maps API key with **Places API (New)** and **Routes API**
    ```
 2. Open `app/NavAid.xcodeproj` in Xcode, select your iPhone and press ⌘R.
 3. In the app, open Settings (top right) and enter the Google API key.
-4. The app needs a real ESP32 and a real iPhone. The old ESP32 simulation is kept in `app/legacy/simulation/` and is no longer built into the app. **Test Mode** also lets you type a destination by hand.
+4. The app opens straight into Real Mode, which needs a real ESP32 and iPhone. **Test Mode** is hidden under Settings (gear icon, top right) → Test Mode. There you can type a destination by hand, use Xcode's simulated location, choose or disconnect the ESP32 and read the log. The app goes back to Real Mode when you leave it. The old ESP32 simulation is archived in `legacy/app/simulation/` and is no longer built into the app.
 
-An ESP32 can only connect to one phone at a time. To hand it to a teammate, tap **Disconnect (let a teammate use it)** in the app.
+An ESP32 can only connect to one phone at a time. To hand it to a teammate, open Settings → Test Mode and tap **Disconnect (let a teammate use it)**.
+
+## Microphone
+
+The ESP32 microphone driver records mono, 16-bit PCM WAV audio. Its defaults are 16 kHz, 5 seconds, the left channel, and 2× gain. The channel and gain can be changed when calling `record_wav()` in `esp32_file/firmware/drivers/microphone.py`. See [`esp32_file/README.md`](esp32_file/README.md) for the board wiring and firmware setup.
 
 ## Tests
 
 ```bash
-PYTHON=$(which python) app/Tests/run_tests.sh
+# Activate the AIoT environment first
+app/Tests/run_tests.sh
+
+# Or specify a Python interpreter with pytest installed
+PYTHON=/path/to/python app/Tests/run_tests.sh
 ```
 
-This runs the app's navigation, speech and obstacle-alert tests on a Mac, then replays the recorded Bluetooth traffic through the real firmware code (`esp32_file/tests/`). The tests use fake Google data, so they need no API key, no iPhone and no ESP32.
+Run on a Mac with Xcode command-line tools and Python with pytest installed. The script tests the app's navigation, speech, and obstacle-alert code, generates Bluetooth traces, and replays them through the firmware code in `esp32_file/tests/`. It writes the generated traces to `esp32_file/tests/traces/`, replacing files with matching names. Tests use mock Google data, so they need no API key, iPhone, or ESP32.
 
 ## Note
 

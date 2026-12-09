@@ -1,18 +1,6 @@
 import math
 
 
-FEATURE_NAMES = [
-    "distance_m",
-    "angle_deg",
-    "speed_kmh",
-    "approaching",
-    "radial_ttc",
-    "horizontal_position",
-    "forward_distance",
-    "signed_closing_speed"
-]
-
-
 def calculate_physics(t):
 
     d = float(t["distance_m"])

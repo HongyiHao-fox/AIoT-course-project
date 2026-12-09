@@ -88,9 +88,8 @@ def _want_recording(nav, pressed, audio_running, emergency_busy):
     return "app" if requested else "button"
 
 
-def _send_record_state(nav, state, **fields):
+def _send_record_state(nav, state):
     message = {"t": "record", "state": state}
-    message.update(fields)
     try:
         nav.send_json(message, session=nav.session)
         return True

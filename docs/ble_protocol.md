@@ -33,6 +33,7 @@ The ESP32 is the BLE **peripheral** (GATT server). The iPhone connects to it.
 - One BLE packet holds about 180 bytes, so a message can arrive in several pieces. **Both sides keep adding bytes until they see `\n`**, then parse the line.
 - When sending, use pieces of **at most 180 bytes**, with a short pause (about 5–10 ms) between notifications. Sending faster can lose data.
 - Every message has a `"t"` field (its type). **Ignore fields and types you don't know**: we will add more later.
+- The ESP32 accepts one RX line of up to 32 KiB (`RX_LIMIT` in `navaid/ble.py`); a longer line is skipped.
 
 ## ESP32 → iPhone
 
@@ -70,7 +71,7 @@ The ESP32 starts streaming as soon as the iPhone connects; no start command is n
 - While the button recording is being sent, the ESP32 pauses video and resumes with a new frame afterwards.
 - If the iPhone is still running YOLO on the previous frame, it skips the new one.
 
-The old JPEG channel (IMAGE characteristic `D76F0B2A-…` with `img_start` / `img_end`) is no longer used; the app code for it is in `app/legacy/`.
+The old JPEG channel (IMAGE characteristic `D76F0B2A-…` with `img_start` / `img_end`) is no longer used; the app code for it is in `legacy/app/`.
 
 ### Other messages (TX)
 
@@ -147,6 +148,7 @@ The app turns route instructions and obstacle alerts into speech (iOS text-to-sp
 - "You’ve arrived at Butler Library." once on arrival.
 - Problems: "Got it. Waiting for GPS.", "Sorry, I didn’t catch that. Please say it again.", "Sorry, I couldn’t find that place. Please try again.", "Sorry, no walking route was found.", "Navigation ended."
 - Obstacle alerts while navigating (YOLO on the iPhone): "Pedestrian ahead.", "Bicycle ahead.", "Car ahead." Only what the camera shows: no distance or collision claims.
+- Move-away advice while navigating: a near pedestrian, bicycle or car (box at least 5% of the frame, seen in 2 of the last 3 frames) on the left → "Go right.", on the right → "Go left.". Once per object until it leaves that side; nothing when both sides have near objects; the center alert comes first.
 
 The SPEAKER characteristic is **optional**: if the firmware doesn't have it, the app still connects and only speaks on the iPhone.
 
@@ -186,7 +188,7 @@ How the two ends work together (`app/NavAid/SpeechQueue.swift`, `esp32_file/firm
 3. **Stopping in the middle of a clip.** The app sends `{"t":"speech_cancel","id":X,"sent":N}` on RX (write with response) and **holds back further SPEAKER writes until that RX write is acknowledged**. So the board always knows where clip X ends before bytes of the next clip arrive. The parser stops clip X at byte N and parses the next header normally.
 4. **Visual alerts are only valid for 3 s after the video frame was received.** Before writing the last packet of a clip, the app checks again; an alert that expired is cut there (step 3), so the board never gets a complete clip and never plays half a word. Once a clip is complete on the board, expiry no longer cancels it; only a change of trip / route / step does.
 5. **Board queue.** A route clip is queued before any visual clip that has not started. A visual clip that waits more than 2.5 s is dropped. A cancelled clip is dropped, and stopped if it is playing.
-6. **Emergency.** The board stops the current clip, drops queued visual clips, keeps route clips and plays the warning. When the danger is over, route clips play again from the start (the app may have cancelled some of them meanwhile). The board reports `emergency` on/off; the iPhone voice pauses the same way.
+6. **Emergency or recording.** In both cases the board stops the current clip, drops queued visual clips and keeps route clips. An emergency also plays the warning. When it is over, route clips play again from the start (the app may have cancelled some of them meanwhile). The board reports `emergency` on/off; the iPhone voice pauses the same way.
 7. **Disconnect.** The board drops everything it received on that connection. After reconnecting, the app resends route sentences that were still being sent or had not been reported `done`/`drop`, if they still apply.
 
 **Compatibility.**
@@ -213,7 +215,7 @@ ESP32                              iPhone                          Google
 
 ## Testing
 
-Test with the real ESP32 and a real iPhone. The old simulated ESP32 (test recording and test video frame) is kept in `app/legacy/simulation/` and is no longer built into the app.
+Test with the real ESP32 and a real iPhone. The old simulated ESP32 (test recording and test video frame) is kept in `legacy/app/simulation/` and is no longer built into the app.
 
 Without hardware, `app/Tests/run_tests.sh` checks the speech logic on a Mac: a GPS walk, YOLO alerts, priorities, cancelling and reconnecting. It records the BLE traffic and replays it through the real firmware code (`esp32_file/tests/`), which checks what the speaker would play.
 

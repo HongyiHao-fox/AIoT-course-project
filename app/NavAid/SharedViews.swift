@@ -138,12 +138,7 @@ struct CameraSection: View {
             if bridge.cameraImage != nil && bridge.obstacles.isEmpty {
                 Text("No obstacles detected").foregroundStyle(.secondary)
             }
-            ForEach(bridge.obstacles.prefix(5)) { obstacle in
-                LabeledContent(
-                    obstacle.name,
-                    value: "\(obstacle.positionName) · \(Int(obstacle.confidence * 100))%"
-                )
-            }
+            ObstacleRows(obstacles: bridge.obstacles, limit: 5)
             Text(bridge.cameraStatus)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -151,6 +146,20 @@ struct CameraSection: View {
             Text("Camera · Obstacles")
         } footer: {
             Text("The ESP32's 160×120 video is streamed to the iPhone over Bluetooth, and YOLO detects obstacles frame by frame on the phone. During navigation, confirmed pedestrians, bicycles and cars are announced. If the colors look wrong, turn on \"Swap color bytes\" in Settings.")
+        }
+    }
+}
+
+struct ObstacleRows: View {
+    let obstacles: [Obstacle]
+    let limit: Int
+
+    var body: some View {
+        ForEach(obstacles.prefix(limit)) { obstacle in
+            LabeledContent(
+                obstacle.name,
+                value: "\(obstacle.positionName) · \(Int(obstacle.confidence * 100))%"
+            )
         }
     }
 }
@@ -218,14 +227,23 @@ struct LogList: View {
 }
 
 struct SettingsView: View {
+    private enum Route: Hashable {
+        case testMode
+    }
+
+    // For simulator testing, launch with -startMode settings, or -startMode test to go on to Test Mode.
+    private static let startMode = UserDefaults.standard.string(forKey: "startMode")
+    static let opensAtLaunch = startMode == "settings" || startMode == "test"
+
     @ObservedObject private var bridge = Bridge.shared
     @AppStorage(Bridge.swapColorBytesKey) private var swapColorBytes = false
     @AppStorage(Bridge.speakOnPhoneKey) private var speakOnPhone = true
     @AppStorage(Bridge.googleKeyKey) private var googleKey = ""
+    @State private var path: [Route] = startMode == "test" ? [.testMode] : []
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 Section {
                     SecureField("Google API Key", text: $googleKey)
@@ -255,9 +273,18 @@ struct SettingsView: View {
                 } footer: {
                     Text("Point red and blue objects at the ESP32 camera: turn this on if the colors are reversed or the picture is garbled. It takes effect on the next frame.")
                 }
+
+                Section {
+                    NavigationLink(value: Route.testMode) {
+                        Label("Test Mode", systemImage: "wrench.and.screwdriver")
+                    }
+                } footer: {
+                    Text("For development and debugging: type a destination, preview speech, try the iPhone camera, use Xcode's simulated location and read the log. The app returns to Real Mode when you leave it.")
+                }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: Route.self) { _ in TestModeView() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

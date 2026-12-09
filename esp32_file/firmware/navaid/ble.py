@@ -41,13 +41,13 @@ def _print_received(message):
 
 
 class NavAidBLE:
-    def __init__(self, on_navigation=None, *, rx_limit=RX_LIMIT):
+    def __init__(self, *, rx_limit=RX_LIMIT):
         if rx_limit <= 0:
             raise ValueError("rx_limit 必须大于 0")
 
         import bluetooth
 
-        self.on_navigation = _print_received if on_navigation is None else on_navigation
+        self.on_navigation = _print_received
         self.rx_limit = rx_limit
         self.conn = None
         self.closing = False

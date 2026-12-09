@@ -180,8 +180,6 @@ final class DeviceVoice {
     private var sequence: UInt16 = 0
     private var texts: [UInt16: String] = [:]
 
-    var isIdle: Bool { rendering == nil && sending == nil && queue.isEmpty }
-
     func text(for id: UInt16) -> String? {
         texts[id]
     }
@@ -388,6 +386,11 @@ final class SpeechCenter {
         say(text, kind: .route, scope: .always)
     }
 
+    // Test Mode speaker test: only the ESP32 plays it, even when "Also play on iPhone" is on.
+    func sayOnDeviceOnly(_ text: String) {
+        say(text, kind: .route, scope: .always, onPhone: false)
+    }
+
     // Handle speech and emergency messages from the ESP32.
     func board(_ message: [String: Any]) {
         switch message["t"] as? String {
@@ -421,14 +424,14 @@ final class SpeechCenter {
         device.refresh()
     }
 
-    private func say(_ text: String, kind: SpeechKind, scope: SpeechScope, expires: TimeInterval? = nil) {
+    private func say(_ text: String, kind: SpeechKind, scope: SpeechScope, expires: TimeInterval? = nil, onPhone: Bool = true) {
         serial += 1
         let item = Announcement(
             serial: serial, text: text, kind: kind, scope: scope,
             expires: expires ?? defaultExpiry(scope)
         )
         log("Announcing: \(text)")
-        if phoneEnabled() { phone.enqueue(item) }
+        if onPhone, phoneEnabled() { phone.enqueue(item) }
         device.enqueue(item)
     }
 
