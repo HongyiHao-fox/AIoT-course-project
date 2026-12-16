@@ -1,161 +1,174 @@
-# ESP32-S3 导航固件
+# ESP32-S3 navigation firmware
 
-| 目录 | 用途 |
+| Folder | Purpose |
 | --- | --- |
-| [firmware/](firmware/) | 板端文件系统。开机入口为 `main.py`，导航与紧急播报的主循环在 [nav_main.py](firmware/nav_main.py)。 |
-| [firmware/drivers/](firmware/drivers/) | 雷达、超声波、摄像头、麦克风和扬声器驱动。 |
-| [firmware/navaid/](firmware/navaid/) | NavAid BLE 服务、路线数据和语音分包解析。 |
-| [firmware/risk/](firmware/risk/) | 特征计算、风险规则、板端推理和 float32 权重。 |
-| [demos/](demos/) | 单个外设和风险融合的板端联调入口。 |
-| [host/](host/) | 电脑上的 PyTorch 参考模型和本地训练权重。在 `esp32_file/` 中运行 `python host/dual_radar.py`，每行输入一帧 JSON。 |
-| [archive/](archive/) | 现行导航未调用的 Wi-Fi 上传、BLE HID、PyCameraESP 服务及资源、早期风险原型与旧字节码。 |
+| [firmware/](firmware/) | The board's file system. It boots from `main.py`; the main loop for navigation and emergency warnings is in [nav_main.py](firmware/nav_main.py). |
+| [firmware/drivers/](firmware/drivers/) | Drivers for the radar, ultrasonic sensors, camera, microphone and speaker. |
+| [firmware/navaid/](firmware/navaid/) | NavAid BLE service, route data and speech packet parsing. |
+| [firmware/risk/](firmware/risk/) | Feature calculation, risk rules, on-board inference and float32 weights. |
+| [demos/](demos/) | Scripts to test single peripherals and the combined risk level on the board. |
+| [host/](host/) | PyTorch reference model and local training weights for a computer. Run `python host/dual_radar.py` in `esp32_file/` and enter one JSON frame per line. `python host/compare_rules.py` compares the network with the risk rules and prints the numbers of Table 3 in the report. |
 
-## 部署到 ESP32-S3
+## Flash MicroPython
 
-1. 在 Thonny 中选择 MicroPython (ESP32) 和 COM3，按 Ctrl+C 停止当前程序。
-2. 打开本地 `firmware/`，把**里面的文件和目录**上传到板端根目录。保持 `drivers/`、`navaid/` 和 `risk/` 的结构。板端应能看到 `/main.py`、`/nav_main.py` 和 `/risk/dual_radar_f32.bin`。
-3. 上传危险提示音 `/emergency_warning.wav`（仓库里没有这个文件，做法见下面的[紧急提示音](#紧急提示音-emergency_warningwav)）。按 Ctrl+D 软重启，串口会显示模型加载状态。
-4. 需要单独联调时，把电脑上的 `demos/` 整个上传到板端 `/demos/`，停止导航后在 REPL 调用对应示例。
+The board needs a MicroPython build that includes the `camera` module. The code is written for **pycameresp V20** (MicroPython 1.21.0), which reports its machine name as `CAMERA with ESP32S3`. The microphone and speaker drivers check this name, so use the same build. Standard MicroPython has no `camera` module.
 
+1. Download [ESP32_CAMERA_S3-SPIRAM_OCT-firmware.bin](https://github.com/remibert/pycameresp/releases/download/V20/ESP32_CAMERA_S3-SPIRAM_OCT-firmware.bin) from the [V20 release](https://github.com/remibert/pycameresp/releases/tag/V20).
+2. Connect the board through its USB-UART port. If flashing does not start, hold BOOT, press RESET and release BOOT.
+3. Erase the board and write the firmware at address 0x0. Replace `PORT` with the board's serial port (for example COM3 or /dev/cu.usbserial-10). Erasing deletes all files on the board.
 
-## GPIO 与元器件接线表
+   ```bash
+   pip install esptool
+   python -m esptool --chip esp32s3 --port PORT erase_flash
+   python -m esptool --chip esp32s3 --port PORT write_flash 0x0 ESP32_CAMERA_S3-SPIRAM_OCT-firmware.bin
+   ```
 
-适用于本项目的 Freenove ESP32-S3 WROOM 摄像头板。按板上引出的 GPIO 编号查找，输入、输出均以 ESP32 为参照。新增或移动器件时，同步更新表中的 GPIO、器件信号名及相应模块的引脚配置。
+4. In the Thonny REPL, `import os; os.uname()` should show release `1.21.0` and machine `CAMERA with ESP32S3`.
 
-**GPIO40 已有冲突。** 录音按键按下时会把板载 SD 卡的 DAT0 拉到地。项目需要保留 SD 卡，启用卡槽前需迁移按键接线并同步修改 `nav_main.py` 的 `BUTTON_PIN`。当前开机程序尚未挂载 SD 卡。[开机配置](firmware/nav_main.py) · [SD 卡槽配置](archive/pycameresp/pycameresp.py)
+## Deploy to the ESP32-S3
 
-| GPIO | 元器件及接口 | 用途与板载复用 |
+1. In Thonny, select MicroPython (ESP32) and the board's serial port (for example COM3), then press Ctrl+C to stop the running program.
+2. Open the local `firmware/` folder and upload **the files and folders inside it** to the root of the board. Keep the `drivers/`, `navaid/` and `risk/` structure. The board should have `/main.py`, `/nav_main.py` and `/risk/dual_radar_f32.bin`.
+3. Check that the emergency sound `/emergency_warning.wav` is also in the root of the board (see [Emergency sound](#emergency-sound-emergency_warningwav) below). Press Ctrl+D for a soft reboot; the serial port shows whether the model was loaded.
+4. To test parts separately, upload the whole `demos/` folder to `/demos/` on the board, stop the navigation program and call the demo from the REPL.
+
+## GPIO wiring table
+
+For the Freenove ESP32-S3 WROOM camera board used in this project. Look up pins by the GPIO number printed on the board. Input and output are from the ESP32's point of view. When you add or move a part, also update the GPIO and signal name in this table and the pin settings in the matching module.
+
+**GPIO40 has a conflict.** Pressing the record button pulls DAT0 of the on-board SD card to ground. The project needs to keep the SD card, so before using the card slot, move the button to another pin and change `BUTTON_PIN` in [nav_main.py](firmware/nav_main.py). The boot program does not mount the SD card at the moment.
+
+| GPIO | Part and signal | Use and on-board sharing |
 | --- | --- | --- |
-| GPIO0 | 板载 BOOT 按键 | 下载模式选择，保留给启动和烧录 |
-| GPIO1 | I2S 麦克风 SD / DOUT | I2S0 音频数据输入 |
-| GPIO2 | LD2451 RX | ESP32 UART1 TX 输出，板图同时标有 IO2 指示灯 |
-| GPIO3 | 1 号 HC-SR04 TRIG | 触发输出，复位时也是 JTAG 配置脚 |
-| GPIO4 | GC0308 SIOD | SCCB 配置数据 |
-| GPIO5 | GC0308 SIOC | SCCB 配置时钟 |
-| GPIO6 | GC0308 VSYNC | 帧同步输入 |
-| GPIO7 | GC0308 HREF | 行有效输入 |
-| GPIO8 | GC0308 D2（板图 Y4） | 像素数据输入 |
-| GPIO9 | GC0308 D1（板图 Y3） | 像素数据输入 |
-| GPIO10 | GC0308 D3（板图 Y5） | 像素数据输入 |
-| GPIO11 | GC0308 D0（板图 Y2） | 像素数据输入 |
-| GPIO12 | GC0308 D4（板图 Y6） | 像素数据输入 |
-| GPIO13 | GC0308 PCLK | 像素时钟输入 |
-| GPIO14 | I2S 麦克风 SCK / BCLK | I2S0 位时钟输出 |
-| GPIO15 | GC0308 XCLK | 摄像头主时钟输出 |
-| GPIO16 | GC0308 D7（板图 Y9） | 像素数据输入 |
-| GPIO17 | GC0308 D6（板图 Y8） | 像素数据输入，雷达独立示例默认也用作 UART1 TX |
-| GPIO18 | GC0308 D5（板图 Y7） | 像素数据输入，雷达独立示例默认也用作 UART1 RX |
-| GPIO19 | 1 号 HC-SR04 ECHO | 经分压输入，同时连接 USB-OTG D−。测距时使用 USB-UART 口调试 |
-| GPIO20 | 板载 USB-OTG D+ | 本板实测空脚配置下拉后仍读高，保留给 USB |
-| GPIO21 | I2S 麦克风 WS / LRCLK | I2S0 声道选择时钟输出 |
-| GPIO35、36、37 | 模组内置 PSRAM | 为板载内存保留 |
-| GPIO38 | 板载 SD 卡 CMD | SDMMC 命令线 |
-| GPIO39 | 板载 SD 卡 CLK | SDMMC 时钟，同时为外部 JTAG 的 MTCK |
-| **GPIO40** | **板载 SD 卡 DAT0、录音按键** | **共用同一信号线**，当前按键配置为上拉输入、低电平按下。同时为外部 JTAG 的 MTDO |
-| GPIO41 | 喇叭功放 WS / LRCLK | I2S1 声道选择时钟输出，板图复用信号为 JTAG MTDI |
-| GPIO42 | 喇叭功放 BCLK / SCK | I2S1 位时钟输出，板图复用信号为 JTAG MTMS |
-| GPIO43 | 板载 USB-UART 桥 RX | ESP32 UART0 TX，串口日志及 Thonny 调试 |
-| GPIO44 | 板载 USB-UART 桥 TX | ESP32 UART0 RX，下载及 Thonny 输入 |
-| GPIO45 | 2 号 HC-SR04 TRIG | 触发输出，复位配置脚；接线方案使用 10 kΩ 下拉 |
-| GPIO46 | 2 号 HC-SR04 ECHO | 经分压输入，进入下载模式时需保持低电平 |
-| GPIO47 | 喇叭功放 DIN | ESP32 的 I2S1 DOUT，输出语音采样 |
-| GPIO48 | LD2451 TX | ESP32 UART1 RX 输入，同时连接板载 WS2812 数据端 |
+| GPIO0 | On-board BOOT button | Selects download mode; reserved for booting and flashing |
+| GPIO1 | I2S microphone SD / DOUT | I2S0 audio data input |
+| GPIO2 | LD2451 RX | ESP32 UART1 TX output; the board diagram also marks it as the IO2 LED |
+| GPIO3 | HC-SR04 #1 TRIG | Trigger output; also a JTAG strapping pin at reset |
+| GPIO4 | GC0308 SIOD | SCCB configuration data |
+| GPIO5 | GC0308 SIOC | SCCB configuration clock |
+| GPIO6 | GC0308 VSYNC | Frame sync input |
+| GPIO7 | GC0308 HREF | Line valid input |
+| GPIO8 | GC0308 D2 (Y4 on the board diagram) | Pixel data input |
+| GPIO9 | GC0308 D1 (Y3 on the board diagram) | Pixel data input |
+| GPIO10 | GC0308 D3 (Y5 on the board diagram) | Pixel data input |
+| GPIO11 | GC0308 D0 (Y2 on the board diagram) | Pixel data input |
+| GPIO12 | GC0308 D4 (Y6 on the board diagram) | Pixel data input |
+| GPIO13 | GC0308 PCLK | Pixel clock input |
+| GPIO14 | I2S microphone SCK / BCLK | I2S0 bit clock output |
+| GPIO15 | GC0308 XCLK | Camera master clock output |
+| GPIO16 | GC0308 D7 (Y9 on the board diagram) | Pixel data input |
+| GPIO17 | GC0308 D6 (Y8 on the board diagram) | Pixel data input; the standalone radar demo also uses it as UART1 TX by default |
+| GPIO18 | GC0308 D5 (Y7 on the board diagram) | Pixel data input; the standalone radar demo also uses it as UART1 RX by default |
+| GPIO19 | HC-SR04 #1 ECHO | Input through a voltage divider; also connected to USB-OTG D−. Debug through the USB-UART port while measuring distance |
+| GPIO20 | On-board USB-OTG D+ | Still reads high on this board when unconnected with pull-down enabled; reserved for USB |
+| GPIO21 | I2S microphone WS / LRCLK | I2S0 channel select clock output |
+| GPIO35, 36, 37 | PSRAM inside the module | Reserved for on-board memory |
+| GPIO38 | On-board SD card CMD | SDMMC command line |
+| GPIO39 | On-board SD card CLK | SDMMC clock; also MTCK of the external JTAG |
+| **GPIO40** | **On-board SD card DAT0 and record button** | **Both share one signal line.** The button is an input with pull-up, low when pressed. Also MTDO of the external JTAG |
+| GPIO41 | Speaker amplifier WS / LRCLK | I2S1 channel select clock output; shared with JTAG MTDI on the board diagram |
+| GPIO42 | Speaker amplifier BCLK / SCK | I2S1 bit clock output; shared with JTAG MTMS on the board diagram |
+| GPIO43 | On-board USB-UART bridge RX | ESP32 UART0 TX, for the serial log and Thonny |
+| GPIO44 | On-board USB-UART bridge TX | ESP32 UART0 RX, for flashing and Thonny input |
+| GPIO45 | HC-SR04 #2 TRIG | Trigger output; strapping pin at reset. The wiring uses a 10 kΩ pull-down |
+| GPIO46 | HC-SR04 #2 ECHO | Input through a voltage divider; must be low when entering download mode |
+| GPIO47 | Speaker amplifier DIN | ESP32 I2S1 DOUT, outputs speech samples |
+| GPIO48 | LD2451 TX | ESP32 UART1 RX input; also connected to the on-board WS2812 data pin |
 
-两只标准 HC-SR04 共用 5V 和 GND。每只 ECHO 各经一组分压接 GPIO：ECHO 经 2.2 kΩ 接分压中点，中点再经 3.3 kΩ 接 GND。NavAid BLE 使用片内无线电，无需分配排针。固件接线见[摄像头](firmware/drivers/camera_stream.py)、[麦克风](firmware/drivers/microphone.py)和[超声波](firmware/drivers/ultrasonic.py)。板载复用可核对 [Freenove 板图](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/Preface.html)和[双 USB 接口说明](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/35_USB.html)。
+The two standard HC-SR04 sensors share 5V and GND. Each ECHO goes to its GPIO through its own voltage divider: ECHO connects through 2.2 kΩ to the divider's midpoint, and the midpoint connects through 3.3 kΩ to GND. NavAid BLE uses the chip's built-in radio and needs no pins. See the wiring in the firmware for the [camera](firmware/drivers/camera_stream.py), [microphone](firmware/drivers/microphone.py) and [ultrasonic sensors](firmware/drivers/ultrasonic.py). To check which pins are shared on the board, see the [Freenove board diagram](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/Preface.html) and the [notes on the two USB ports](https://docs.freenove.com/projects/fnk0085/en/latest/fnk0085/codes/C/35_USB.html).
 
-## 板端示例
+## Demos on the board
 
-雷达、超声波、BLE、麦克风和摄像头的示例都从 `demos` 包导入。要同时验证两个传感器的危险等级，在 REPL 执行以下命令。按 Ctrl+C 结束。
+The radar, ultrasonic, BLE, microphone and camera demos are all imported from the `demos` package. To check the risk level of both sensor types together, run this in the REPL. Press Ctrl+C to stop.
 
 ```python
 from demos import sensor_risk_test
 sensor_risk_test.run()
 ```
 
-## 开机通过蓝牙发送画面
+## Video over Bluetooth at boot
 
-入口沿用 LD2451 的 RX GPIO48、TX GPIO2 和录音按键 GPIO40。视频传输只需 BLE 连接。
+The boot program uses LD2451 RX on GPIO48, TX on GPIO2 and the record button on GPIO40. Video only needs a BLE connection.
 
-板端将雷达风险与两路超声波距离合并。等级达到紧急时，停止正在播的语音，丢掉排队的视觉提醒，优先播放本地 `/emergency_warning.wav`。同一次持续危险播报一次。危险解除且提示播完后，仍在队列里的路线语音从句首重播，过期的视觉提醒不补播。新版 App 连接时，板端会通过 TX 报告 `{"t":"emergency","on":true/false}`，iPhone 上的播报也同步暂停。
+The board combines the radar risk with both ultrasonic distances. When the level reaches emergency, it stops the speech that is playing, drops queued visual alerts and plays the local `/emergency_warning.wav` first. One continuous danger is announced once. After the danger is over and the warning has finished, route speech still in the queue is replayed from the start of the sentence; expired visual alerts are not replayed. When the current app is connected, the board also reports `{"t":"emergency","on":true/false}` over TX, so speech on the iPhone pauses too.
 
-### 紧急提示音 emergency_warning.wav
+### Emergency sound emergency_warning.wav
 
-仓库里**没有**这个文件，需要自己生成后上传。
+The file is in the repository: [firmware/emergency_warning.wav](firmware/emergency_warning.wav), about 1.7 seconds long. To use a different sound, create a new file that meets these requirements and upload it.
 
-| 项目 | 要求 |
+| Item | Requirement |
 | --- | --- |
-| 文件名和位置 | 板端根目录 `/emergency_warning.wav`（Thonny 上传到根目录，和 `/main.py` 同级） |
-| 内容 | 英文，例如 "Danger ahead. Stop." |
-| 格式 | 16 位 PCM WAV，建议 16 kHz 单声道。固件接受 8–96 kHz、1 或 2 声道（见 `drivers/speaker.py` 的 `read_wav_format`） |
-| 长度 | 1–2 秒。播放期间路线语音暂停，太长会拖慢恢复 |
+| File name and location | `/emergency_warning.wav` in the root of the board (upload it with Thonny next to `/main.py`) |
+| Content | English, for example "Danger. Stop." Do not name a direction: the radar faces backward |
+| Format | 16-bit PCM WAV, 16 kHz mono recommended. The firmware accepts 8–96 kHz and 1 or 2 channels (see `read_wav_format` in `drivers/speaker.py`) |
+| Length | 1–2 seconds. Route speech is paused while it plays, so a long sound delays it |
 
-在 Mac 上生成（`Samantha` 是美式英语声音，没有的话用 `say -v '?' | grep en_US` 换一个）：
+Create it on a Mac (`Samantha` is a US English voice; if it is missing, pick another with `say -v '?' | grep en_US`):
 
 ```bash
-say -v Samantha -o danger.aiff "Danger ahead. Stop."
+say -v Samantha -o danger.aiff "Danger. Stop."
 afconvert -f WAVE -d LEI16@16000 -c 1 danger.aiff emergency_warning.wav
 ```
 
-生成的文件约 1.7 秒、55 KB。用固件的 `read_wav_format` 和 Whisper 都检查过。
+If the file is missing, the serial port prints `Failed to play the emergency sound /emergency_warning.wav`. Interrupting, pausing and resuming still work, but there is no sound during the danger. So **the board needs this file for the emergency warning to be heard**. The tests in `esp32_file/tests` create their own fake sound and do not need it.
 
-文件缺失时串口打印「危险提示播放失败 /emergency_warning.wav」，打断、暂停和恢复照常，只是危险期间没有声音。所以**真机上听紧急告警（场景 3：告警打断播报，解除后恢复）必须有这个文件**。电脑上的 `esp32_file/tests` 会自己生成一段假的提示音，不需要它。
+The serial port prints the number of full frames submitted to BLE at the first frame and then every ten frames. Video pauses when the record button is pressed and continues with a new frame after the recording has been sent. If the connection drops, the unfinished frame is discarded and capture starts again after reconnecting.
 
-串口会在第一帧及之后每十帧打印已提交给 BLE 的完整帧数。按下录音键后暂停视频，录音发送结束后从新帧恢复。断线时丢弃未完成帧，重连后重新采集。
+## BLE interface for the app
 
-## App 对接用 BLE 接口表
+The ESP32 advertises as `NavAid`. The phone scans for service UUID `ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4` and connects. For the UUIDs, directions and data formats of the five GATT characteristics (`VIDEO`, `TX`, `AUDIO`, `RX`, `SPEAKER`), see [BLEProtocol.swift](../app/NavAid/BLEProtocol.swift) in the app and [navaid/ble.py](firmware/navaid/ble.py) in the firmware.
 
-ESP32 广播名为 `NavAid`，手机按服务 UUID `ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4` 扫描并连接。服务里五个 GATT 特征（`VIDEO`、`TX`、`AUDIO`、`RX`、`SPEAKER`）的 UUID、方向和数据格式见 [docs/ble_protocol.md](../docs/ble_protocol.md#bluetooth-setup)。
-### 路线语音播放与延迟测试
+### Route speech playback and delay test
 
-在 NavAid 右上角 Settings → Test Mode 里，Route Speech 区点 Speak（默认句子 "In 20 meters, turn left."，App 用 en-US 声音合成）。板端从收到片头起暂停视频，收齐整句后依次播放。串口依次显示「收到语音 #编号」「开始播放 #编号」「播放完成 #编号」。最后一段播放完后恢复视频。播放中按录音键会先停止输出，等录音及上传结束后路线语音从句首重播。断线时清除旧连接的语音。
+Tap **Say Destination** on the NavAid main screen and say a destination. The app synthesizes the route speech with an en-US voice and sends it to the ESP32. The board pauses video when the clip header arrives and plays each sentence once it is complete. The serial port shows `Received speech #N`, `Playing speech #N` and `Finished speech #N`. Video continues after the last clip. Pressing the record button during playback stops the sound; after recording and upload, the route speech is replayed from the start of the sentence. When the connection drops, speech from the old connection is cleared.
 
-测约 6 秒的一句话时，从点 Speak 计时到实际听到第一个字，记录秒数。8000 Hz 单声道 16 位的 6 秒语音包含 96,000 字节。若 App 提示固件没有扬声器特征，可以关闭再打开 iPhone 蓝牙并重连。解析器的电脑测试可在 `esp32_file/firmware/` 中运行 `python -c "from navaid import speaker_stream; speaker_stream.verify_parser()"`。
+To measure the delay for a sentence of about 6 seconds, time from `Announcing: …` in the Xcode console to the first word you hear. Six seconds of 8000 Hz, 16-bit mono speech is 96,000 bytes. If the app says that the firmware has no speaker characteristic, turn Bluetooth on the iPhone off and on and reconnect. To test the parser on a computer, run `python -c "from navaid import speaker_stream; speaker_stream.verify_parser()"` in `esp32_file/firmware/`.
 
-### 语音优先级（协议 v2）
+### Speech priority (protocol v2)
 
-优先级从高到低：板端紧急告警 → 路线指令 → 视觉提醒。握手、`speech_cancel`、截断位置、过期规则以及新旧版本的兼容见 [docs/ble_protocol.md](../docs/ble_protocol.md#speech-priority-and-cancelling-protocol-v2)。固件里的实现在 `navaid/speaker_stream.py`、`drivers/speaker.py`、`navaid/ble.py` 的 `_dispatch` 和 `nav_main._report_to_phone`。
+Priority, highest first: emergency warning on the board → route instructions → visual alerts. For the handshake, `speech_cancel`, cut positions and expiry rules in the app, see [SpeechQueue.swift](../app/NavAid/SpeechQueue.swift). In the firmware they are in `navaid/speaker_stream.py`, `drivers/speaker.py`, `_dispatch` in `navaid/ble.py` and `nav_main._report_to_phone`.
 
-电脑上的测试（需要 pytest）：
+Tests on a computer (need pytest):
 
 ```bash
 python -m pytest -q esp32_file/tests
 ```
 
-测试用固件原代码（`speaker_stream.py`、`drivers/speaker.py`、`navaid/ble.py`、`nav_main._report_to_phone`），只替换 BLE 中断、I2S 和时钟。`tests/traces/` 是 App 测试（`app/Tests/run_tests.sh`）录下的 BLE 写入，回放后检查喇叭实际播出的句子和顺序。
+The tests use the real firmware code (`speaker_stream.py`, `drivers/speaker.py`, `navaid/ble.py`, `nav_main._report_to_phone`) and only replace the BLE interrupts, I2S and the clock. `tests/traces/` holds the BLE writes recorded by the app tests (`app/Tests/run_tests.sh`). They are replayed to check which sentences the speaker really plays, and in which order.
 
-录音由板上按键触发。以第 1 次录音为例，`TX` 先发送 `{"t":"audio_start","id":1,"rate":16000,"bits":16,"ch":1,"bytes":160000}`，随后 `AUDIO` 发送 5 秒 PCM，最后 `TX` 发送 `{"t":"audio_end","id":1}`。LD2451 目标报告目前输出到板端串口。
+A recording is started by the button on the board or by **Say Destination** in the app. For recording number 1, `TX` first sends `{"t":"audio_start","id":1,"rate":16000,"bits":16,"ch":1,"bytes":160000}`, then `AUDIO` sends 5 seconds of PCM, and finally `TX` sends `{"t":"audio_end","id":1}`. LD2451 target reports are only printed on the board's serial port.
 
-### TX 超声波距离
+### Ultrasonic distance over TX
 
-手机连接后订阅 `TX`。板端交替触发两只 HC-SR04，两次触发至少相隔 65 ms。每约 500 ms 向手机轮流上报一只探头的读数，每只探头约每秒上报一次。录音和音频发送期间暂停 BLE 测距上报，本地危险判定继续运行。按 LF 拼出完整 JSON 后，读取 `t` 为 `ultrasonic` 的消息：
+After connecting, the phone subscribes to `TX`. The board triggers the two HC-SR04 sensors in turn, at least 65 ms apart. About every 500 ms it reports one sensor to the phone, alternating between them, so each sensor is reported about once per second. Distance reports over BLE pause while recording and sending audio; the danger check on the board keeps running. Read bytes up to each LF to get a full JSON line, then use the messages where `t` is `ultrasonic`:
 
 ```json
 {"t":"ultrasonic","id":1,"cm":23.5}
 {"t":"ultrasonic","id":2,"cm":null}
 ```
 
-`id` 对应探头编号，1 号用 TRIG GPIO3、ECHO GPIO19，2 号用 TRIG GPIO45、ECHO GPIO46。`cm` 是以厘米为单位、保留一位小数的距离。超时、ECHO 初始为高或超出 2–400 cm 范围时发送 `null`，表示这次没有有效距离。
+`id` is the sensor number: sensor 1 uses TRIG GPIO3 and ECHO GPIO19, sensor 2 uses TRIG GPIO45 and ECHO GPIO46. `cm` is the distance in centimeters with one decimal. It is `null` when there is no valid distance: on a timeout, when ECHO is already high at the start, or outside the 2–400 cm range.
 
-### VIDEO 通知格式与组帧
+### VIDEO notification format
 
-包头字段、组帧规则和接收端处理见 [docs/ble_protocol.md](../docs/ble_protocol.md#camera-video-video)。整条通知最多 `min(MTU - 3, 180)` 字节，接收端按每次通知的实际长度减 6 计算载荷长度。真机联调时可用已知红、蓝色块确认像素字节序。
+Each notification starts with a 6-byte header of three little-endian `UInt16` values: the frame id, the offset of this piece in the frame and the total frame length (38400). Pixel data follows. The receiver starts a frame at offset 0 and drops the frame if a packet is missing or out of order; see `VideoFramer` in [BLEProtocol.swift](../app/NavAid/BLEProtocol.swift). A notification is at most `min(MTU - 3, 180)` bytes, and the receiver gets the payload length by subtracting 6 from the actual length. On real hardware, use known red and blue patches to check the pixel byte order.
 
-## I2S 麦克风
+## I2S microphone
 
-INMP441 专项测试可在 Thonny 中按 Ctrl+C 停止导航，打开 [demos/inmp441.py](demos/inmp441.py) 后按 F5。板端需约 1 MB 空闲空间。先保持安静 2 秒，再按提示说话 3 秒。脚本在同一次采集中保存两个声道，打印各声道安静段和说话段的 RMS（去掉直流偏移，按 16 位 PCM 计）。下载 `/inmp441_left.wav` 和 `/inmp441_right.wav` 试听，串口会列出各自使用的增益。原始的 32 位立体声保存在 `/inmp441_raw.wav`。
+To test the INMP441, press Ctrl+C in Thonny to stop navigation, open [demos/inmp441.py](demos/inmp441.py) and press F5. The board needs about 1 MB of free space. Stay quiet for 2 seconds, then speak for 3 seconds when asked. The script saves both channels from the same capture and prints the RMS of the quiet and speech parts of each channel (DC offset removed, as 16-bit PCM). Download `/inmp441_left.wav` and `/inmp441_right.wav` to listen; the serial port shows the gain used for each. The raw 32-bit stereo recording is saved as `/inmp441_raw.wav`.
 
-沿用原脚本的 I2S0 接线。SCK 接 GPIO14，WS 接 GPIO21，SD 接 GPIO1。默认录制右声道，输出 16 kHz、16 位、单声道 PCM WAV。
+The microphone uses I2S0: SCK on GPIO14, WS on GPIO21 and SD on GPIO1. The navigation program records the left channel (`MIC_CHANNEL` in `nav_main.py`). The demo below records the right channel by default. Both write a 16 kHz, 16-bit mono PCM WAV.
 
 ```python
 from demos import microphone
 microphone.run()
 ```
 
-单次测试默认录制右声道 5 秒，保存到 `recording.wav`。要对比两个声道，在 Thonny 中停止导航程序，打开 [demos/microphone.py](demos/microphone.py) 并按 F5。按串口提示对着麦克风说话，右、左声道各录 5 秒。串口会显示每段录音的非零采样数和最小、最大值。下载板端的 `/mic_right.wav` 和 `/mic_left.wav` 试听，用能听清人声的声道设置 `nav_main.py` 中的 `MIC_CHANNEL`。
+A single test records 5 seconds of the right channel to `recording.wav`. To compare both channels, stop the navigation program in Thonny, open [demos/microphone.py](demos/microphone.py) and press F5. Speak into the microphone when asked; the right and left channels are each recorded for 5 seconds. The serial port shows the number of nonzero samples and the minimum and maximum of each recording. Download `/mic_right.wav` and `/mic_left.wav` from the board, listen to them, and set `MIC_CHANNEL` in `nav_main.py` to the channel with clear speech.
 
 ## LD2451 UART
 
-项目实际接线为雷达 TX 接 GPIO48（板子 RX），雷达 RX 接 GPIO2（板子 TX），两端共地。UART1 使用 115200 8N1。独立示例默认使用的 GPIO18、17 已接摄像头，按项目接线运行时显式传入下方参数。
+The radar is worn on the back and faces backward. In this project the radar's TX connects to GPIO48 (board RX) and its RX to GPIO2 (board TX), with a common ground. UART1 runs at 115200 8N1. GPIO18 and 17, the defaults of the standalone demo, are used by the camera, so pass the pins below when running it with the project wiring.
 
 ```python
 from demos import lidar
@@ -163,66 +176,48 @@ lidar.verify_parser()
 lidar.run(rx_pin=48, tx_pin=2)
 ```
 
-第一步无需接雷达，用分段字节验证帧解析。第二步读取真实串口，观察经过雷达前方时的目标角度、距离、方向、速度和报警状态。按 Ctrl+C 结束并释放 UART。
+The first step checks frame parsing with split bytes and does not need the radar. The second step reads the real serial port: walk past the front of the radar and watch the target's angle, distance, direction, speed and alarm state. Press Ctrl+C to stop and release the UART.
 
-## 通过 NavAid BLE 接收路线
+## Receive a route over NavAid BLE
 
 ```python
 from demos import ble
 nav = ble.run()
 ```
 
-在 iPhone App 或 BLE 调试客户端连接 `NavAid`，向 RX 特征 `B1563454-43C7-4E07-AC64-5E5B8706901C` 写入完整导航 JSON。数据结构与[归档的 Wi-Fi 上传程序](archive/wifi_upload/esp32_record_upload.py)接收的结果一致，包括 `status`、`destination` 和 `route`。如果 App 使用现有后端，可读取 `GET /api/route` 的完整结果。用于联调的示例消息如下。
+Connect to `NavAid` with a BLE debugging app and write a full navigation JSON message with `status`, `destination` and `route` to the RX characteristic `B1563454-43C7-4E07-AC64-5E5B8706901C`. Example message for testing:
 
 ```json
-{"status":"ok","destination":{"name":"图书馆"},"route":{"distance_m":120,"duration":"90s","steps":[{"instruction":"沿人行道直行","distance_m":120}]}}
+{"status":"ok","destination":{"name":"Library"},"route":{"distance_m":120,"duration":"90s","steps":[{"instruction":"Walk straight along the sidewalk","distance_m":120}]}}
 ```
 
-将 JSON 序列化为单行 UTF-8，末尾追加一个 LF 字节 `0A`。按客户端允许的写入长度分包，按顺序写入 RX。默认每条 JSON 上限为 32 KiB。ESP32 收齐后会在串口显示目的地、总距离和逐步指令。ESP32 端只需建立 BLE 连接。
+Encode the JSON as one line of UTF-8 and add one LF byte, `0A`, at the end. Split it into pieces no longer than the client's write limit and write them to RX in order. One JSON message can be up to 32 KiB by default. When the message is complete, the ESP32 prints the destination, total distance and step-by-step instructions on the serial port. The ESP32 only needs a BLE connection.
 
-测试 TX 和 AUDIO 通知时，在客户端订阅相应特征，然后在板端执行以下命令。TX 会收到以 LF 结尾的 JSON。AUDIO 会收到 8 字节原始 PCM，内容为 `00 00 00 10 00 00 00 F0`。
+To test TX and AUDIO notifications, subscribe to both characteristics in the client and run the commands below on the board. TX receives JSON ending with LF. AUDIO receives 8 bytes of raw PCM: `00 00 00 10 00 00 00 F0`.
 
 ```python
 ble.send_test_json(nav)
 ble.send_test_pcm(nav)
 ```
 
-完成后调用 `nav.close()`。
+Call `nav.close()` when finished.
 
-## 归档的 Wi-Fi 录音上传
+## GC0308 camera
 
-需要复现此方案时，在板端已有 `drivers/`、`navaid/` 的基础上，将 [archive/wifi_upload/](archive/wifi_upload/) 整个上传为板端 `/wifi_upload/`。
-
-启动项目的语音导航后端，将 IP、端口、Wi-Fi 和 token 替换成实际配置。板子已连上 Wi-Fi 时可省略 `ssid` 和 `password`。token 对应后端的 `NAV_DEVICE_TOKEN`。
-
-```python
-from wifi_upload import record_upload
-result = record_upload.run(
-    "http://192.168.1.10:8000",
-    ssid="你的 Wi-Fi",
-    password="你的密码",
-    token="",
-)
-```
-
-调用后说出目的地，观察识别文字、导航状态及路线。需要补充起点时，传入 `location=(纬度, 经度)`。如板端另有 `route_speaker.py`，可传入 `speak=True` 播报结果。
-
-## GC0308 摄像头
-
-沿用 Freenove ESP32-S3 CAM 的接线和模式。摄像头示例需要固件提供支持 GC0308 的 `camera` 模块及 `camera.configure()`。先采集一帧，可选保存到板子。
+The wiring and mode follow the Freenove ESP32-S3 CAM. The camera needs the MicroPython build from [Flash MicroPython](#flash-micropython). Capture one frame first; saving it to the board is optional.
 
 ```python
 from demos import rgb565
 rgb565.run("frame.rgb565")
 ```
 
-串口应显示 160 × 120、38400 字节。RGB565 文件可下载到电脑，按该尺寸和像素格式查看。
+The serial port should show 160 × 120 and 38400 bytes. Download the RGB565 file to a computer and view it with that size and pixel format.
 
-也可以在 REPL 按 Ctrl+C 退出开机程序，单独验证 BLE 视频发送。运行以下命令后连接 `NavAid`，默认发送 10 帧。
+You can also press Ctrl+C in the REPL to leave the boot program and test sending video over BLE on its own. Run the commands below, then connect to `NavAid`. It sends 10 frames by default.
 
 ```python
 from demos import rgb565
 rgb565.run_upload(frame_count=10)
 ```
 
-串口会逐帧打印已提交给 BLE 的数量。使用 `frame_count=None` 可持续发送，按 Ctrl+C 结束。
+The serial port prints the number of frames submitted to BLE. Use `frame_count=None` to keep sending, and press Ctrl+C to stop.

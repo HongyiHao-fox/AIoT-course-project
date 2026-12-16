@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Views shared by both modes.
+// Settings and the views it uses.
 
 struct DeviceSection: View {
     @ObservedObject var ble: BLEManager
@@ -20,7 +20,7 @@ struct DeviceSection: View {
             Text("ESP32")
         } footer: {
             if !ble.isReady {
-                Text("The app only connects to an ESP32 advertising the NavAid Bluetooth service described in docs/ble_protocol.md. You don't need to pair it in the iPhone's Bluetooth settings.")
+                Text("The app only connects to an ESP32 advertising the NavAid Bluetooth service. You don't need to pair it in the iPhone's Bluetooth settings.")
             }
         }
         .sheet(isPresented: $showPicker) { DevicePickerView(ble: ble) }
@@ -110,140 +110,15 @@ struct LocationRow: View {
     }
 }
 
-struct NavigationInfoSection: View {
-    @ObservedObject var bridge: Bridge
-
-    var body: some View {
-        Section("Navigation") {
-            LabeledContent("GPS", value: bridge.lastGPS)
-            LabeledContent("Heard", value: bridge.heard)
-            LabeledContent("Destination", value: bridge.destination)
-            LabeledContent("Instruction", value: bridge.instruction)
-        }
-    }
-}
-
-struct CameraSection: View {
-    @ObservedObject var bridge: Bridge
-
-    var body: some View {
-        Section {
-            if let image = bridge.cameraImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .overlay { ObstacleBoxes(obstacles: bridge.obstacles) }
-                    .accessibilityHidden(true)
-            }
-            if bridge.cameraImage != nil && bridge.obstacles.isEmpty {
-                Text("No obstacles detected").foregroundStyle(.secondary)
-            }
-            ObstacleRows(obstacles: bridge.obstacles, limit: 5)
-            Text(bridge.cameraStatus)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        } header: {
-            Text("Camera · Obstacles")
-        } footer: {
-            Text("The ESP32's 160×120 video is streamed to the iPhone over Bluetooth, and YOLO detects obstacles frame by frame on the phone. During navigation, confirmed pedestrians, bicycles and cars are announced. If the colors look wrong, turn on \"Swap color bytes\" in Settings.")
-        }
-    }
-}
-
-struct ObstacleRows: View {
-    let obstacles: [Obstacle]
-    let limit: Int
-
-    var body: some View {
-        ForEach(obstacles.prefix(limit)) { obstacle in
-            LabeledContent(
-                obstacle.name,
-                value: "\(obstacle.positionName) · \(Int(obstacle.confidence * 100))%"
-            )
-        }
-    }
-}
-
-struct ObstacleBoxes: View {
-    let obstacles: [Obstacle]
-
-    var body: some View {
-        GeometryReader { geometry in
-            ForEach(obstacles) { obstacle in
-                let rect = CGRect(
-                    x: obstacle.box.minX * geometry.size.width,
-                    y: obstacle.box.minY * geometry.size.height,
-                    width: obstacle.box.width * geometry.size.width,
-                    height: obstacle.box.height * geometry.size.height
-                )
-                ZStack(alignment: .topLeading) {
-                    Rectangle().stroke(Color.red, lineWidth: 2)
-                    Text(obstacle.name)
-                        .font(.caption2.bold())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 3)
-                        .background(Color.red)
-                }
-                .frame(width: rect.width, height: rect.height)
-                .position(x: rect.midX, y: rect.midY)
-            }
-        }
-    }
-}
-
-/// Ask the ESP32 to record a destination, just like pressing its recording button.
-struct RecordButton: View {
-    @ObservedObject var bridge: Bridge
-    @ObservedObject var ble: BLEManager
-
-    init(bridge: Bridge) {
-        self.bridge = bridge
-        ble = bridge.ble
-    }
-
-    var body: some View {
-        Button {
-            bridge.requestRecording()
-        } label: {
-            Label(bridge.recordingStatus ?? "Say Destination", systemImage: "mic.fill")
-        }
-        .disabled(!ble.isReady || bridge.recordingStatus != nil)
-        .accessibilityHint("Has the ESP32 record for 5 seconds so you can say where you want to go")
-    }
-}
-
-struct LogList: View {
-    @ObservedObject var bridge: Bridge
-
-    var body: some View {
-        if bridge.log.isEmpty {
-            Text("No log entries yet").foregroundStyle(.secondary)
-        }
-        ForEach(bridge.log.reversed()) { entry in
-            Text(entry.text)
-                .font(.footnote.monospaced())
-        }
-    }
-}
-
 struct SettingsView: View {
-    private enum Route: Hashable {
-        case testMode
-    }
-
-    // For simulator testing, launch with -startMode settings, or -startMode test to go on to Test Mode.
-    private static let startMode = UserDefaults.standard.string(forKey: "startMode")
-    static let opensAtLaunch = startMode == "settings" || startMode == "test"
-
     @ObservedObject private var bridge = Bridge.shared
     @AppStorage(Bridge.swapColorBytesKey) private var swapColorBytes = false
     @AppStorage(Bridge.speakOnPhoneKey) private var speakOnPhone = true
     @AppStorage(Bridge.googleKeyKey) private var googleKey = ""
-    @State private var path: [Route] = startMode == "test" ? [.testMode] : []
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             Form {
                 Section {
                     SecureField("Google API Key", text: $googleKey)
@@ -252,11 +127,15 @@ struct SettingsView: View {
                         .accessibilityLabel("Google API Key")
                         .onChange(of: googleKey) { _, _ in bridge.checkNavigation() }
                     LabeledContent("Status", value: bridge.navStatus)
+                    LocationRow(location: bridge.location)
+                    Button("End Navigation", role: .destructive) { bridge.endNavigation() }
                 } header: {
                     Text("Navigation")
                 } footer: {
                     Text("The iPhone calls Google Places and Routes directly, so no server is needed. The key is stored only on this phone. In Google Cloud, restrict the key to these two APIs and to the iOS app (com.hongyihao.navaid), and set a daily quota.")
                 }
+
+                DeviceSection(ble: bridge.ble)
 
                 Section {
                     Toggle("Also play on iPhone", isOn: $speakOnPhone)
@@ -271,20 +150,11 @@ struct SettingsView: View {
                 } header: {
                     Text("ESP32 Video")
                 } footer: {
-                    Text("Point red and blue objects at the ESP32 camera: turn this on if the colors are reversed or the picture is garbled. It takes effect on the next frame.")
-                }
-
-                Section {
-                    NavigationLink(value: Route.testMode) {
-                        Label("Test Mode", systemImage: "wrench.and.screwdriver")
-                    }
-                } footer: {
-                    Text("For development and debugging: type a destination, preview speech, try the iPhone camera, use Xcode's simulated location and read the log. The app returns to Real Mode when you leave it.")
+                    Text("Leave this off unless the ESP32 camera sends its color bytes in the opposite order. It takes effect on the next frame.")
                 }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: Route.self) { _ in TestModeView() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

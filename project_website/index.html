@@ -1,0 +1,605 @@
+<!DOCTYPE HTML>
+<!--
+	Prologue by HTML5 UP
+	html5up.net | @n33co
+	Free for personal and commercial use under the CCA 3.0 license (html5up.net/license)
+-->
+<html>
+	<head>
+		<title>NavAid | Columbia University EECS E4764 AIoT Project Report</title>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<!--[if lte IE 8]><script src="assets/js/ie/html5shiv.js"></script><![endif]-->
+		<link rel="stylesheet" href="assets/css/main.css" />
+		<!--[if lte IE 8]><link rel="stylesheet" href="assets/css/ie8.css" /><![endif]-->
+		<!--[if lte IE 9]><link rel="stylesheet" href="assets/css/ie9.css" /><![endif]-->
+		<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:300,300italic,400,400italic,600" />
+		<style>
+			/* Report text: the template font with a darker color, regular weight and clearer headings */
+			#main .container > p,
+			#main .container > ul.default,
+			#main .container > table.default {
+				font-size: 0.88em;
+				font-weight: 400;
+				line-height: 1.7em;
+				color: #454b4d;
+			}
+
+			#main .container > p,
+			#main .container > ul.default {
+				margin-bottom: 1.3em;
+			}
+
+			#main .container > ul.default li {
+				margin-bottom: 0.4em;
+			}
+
+			#main .container > p strong,
+			#main .container > ul.default strong {
+				font-weight: 600;
+				color: #2b3032;
+			}
+
+			#main .container > header h2 {
+				font-weight: 400;
+				color: #2b3032;
+			}
+
+			#main .container > h3 {
+				font-size: 1.15em;
+				font-weight: 600;
+				color: #2b3032;
+				margin: 1.6em 0 0.5em 0;
+			}
+
+			#main .container > header + h3 {
+				margin-top: 0;
+			}
+
+			#main .container > table.default th {
+				font-weight: 600;
+			}
+
+			#main .item header h3 {
+				font-weight: 400;
+				color: #454b4d;
+			}
+
+			#main .item header p {
+				font-weight: 400;
+				color: #5b6265;
+				padding: 0 1em;
+			}
+
+			#main .math {
+				white-space: nowrap;
+			}
+
+			#demo-video iframe,
+			#demo-video img {
+				max-width: 100%;
+			}
+
+			/* Abstract on the dark cover */
+			#main > section.cover .container > p {
+				color: rgba(255, 255, 255, 0.92);
+				text-align: left;
+			}
+
+			#main > section.cover .container > p strong {
+				color: #fff;
+			}
+
+			#main > section.cover h2 {
+				font-weight: 400;
+				color: #fff;
+				margin: 0.6em 0 0.5em 0;
+			}
+		</style>
+	</head>
+	<body>
+
+		<!-- Header -->
+			<div id="header">
+
+				<div class="top">
+
+					<!-- Logo -->
+						<div id="logo">
+							<!-- <span class="image avatar48"><img src="images/avatar.jpg" alt="" /></span> -->
+							<h1 id="title">NavAid</h1>
+							<p>Columbia University <br>
+								EECS E4764 Fall'26 <br>
+								Artificial Intelligence of Things<br>
+								Team 35 Project Report
+							</p>
+						</div>
+
+					<!-- Nav -->
+						<nav id="nav">
+							<!--
+
+								Prologue's nav expects links in one of two formats:
+
+								1. Hash link (scrolls to a different section within the page)
+
+								   <li><a href="#foobar" id="foobar-link" class="icon fa-whatever-icon-you-want skel-layers-ignoreHref"><span class="label">Foobar</span></a></li>
+
+								2. Standard link (sends the user to another page/site)
+
+								   <li><a href="http://foobar.tld" id="foobar-link" class="icon fa-whatever-icon-you-want"><span class="label">Foobar</span></a></li>
+
+							-->
+							<ul>
+								<li><a href="#top" id="top-link" class="skel-layers-ignoreHref"><span class="icon fa-home">Abstract</span></a></li>
+								<li><a href="#motivation" id="motivation-link" class="skel-layers-ignoreHref"><span class="icon fa-th">Motivation</span></a></li>
+								<li><a href="#system" id="system-link" class="skel-layers-ignoreHref"><span class="icon fa-th">System</span></a></li>
+								<li><a href="#results" id="results-link" class="skel-layers-ignoreHref"><span class="icon fa-th">Results</span></a></li>
+								<li><a href="#references" id="references-link" class="skel-layers-ignoreHref"><span class="icon fa-th">References</span></a></li>
+								<li><a href="#team" id="team-link" class="skel-layers-ignoreHref"><span class="icon fa-user">Our Team</span></a></li>
+								<li><a href="#contact" id="contact-link" class="skel-layers-ignoreHref"><span class="icon fa-envelope">Contact</span></a></li>
+							</ul>
+						</nav>
+
+				</div>
+
+				<div class="bottom">
+
+					<!-- Social Icons -->
+						<ul class="icons">
+							<li><a href="#" class="icon fa-twitter"><span class="label">Twitter</span></a></li>
+							<li><a href="#" class="icon fa-facebook"><span class="label">Facebook</span></a></li>
+							<li><a href="https://github.com/zrz20040203-droid/AIoT-course-project" class="icon fa-github"><span class="label">Github</span></a></li>
+							<li><a href="#" class="icon fa-dribbble"><span class="label">Dribbble</span></a></li>
+							<li><a href="#contact" class="icon fa-envelope"><span class="label">Email</span></a></li>
+						</ul>
+
+				</div>
+
+			</div>
+
+		<!-- Main -->
+			<div id="main">
+
+				<!-- Intro -->
+					<section id="top" class="one dark cover">
+						<div class="container">
+
+								<div id="demo-video"><iframe width="560" height="315" src="https://www.youtube.com/embed/8vr1VYLeUBI" frameborder="0" allowfullscreen></iframe></div>
+								<script>
+									// YouTube does not play embedded videos on a page opened from disk (Error 153), so link to the video instead.
+									if (location.protocol === "file:") {
+										document.getElementById("demo-video").innerHTML =
+											'<a href="https://www.youtube.com/watch?v=8vr1VYLeUBI" target="_blank">' +
+											'<img src="images/video_thumbnail.jpg" width="560" height="315" alt="NavAid demo video" /><br />' +
+											'&#9654; Watch the demo video on YouTube</a>';
+									}
+								</script>
+
+								<h2 class="alt">NavAid: A Wearable Navigation Aid<br>for Blind and Low-Vision Users</h2>
+								<p><strong>Abstract.</strong> Independent travel to an unfamiliar destination requires a blind or low-vision pedestrian to follow a route and avoid obstacles at the same time. This report presents NavAid, a wearable navigation aid that combines spoken route guidance with multi-sensor obstacle warning. The system comprises an ESP32-S3 wearable unit, equipped with a camera, a microphone, a speaker, a rear-facing radar, and two ultrasonic sensors, and an iPhone application connected to it through a custom Bluetooth Low Energy (BLE) service. The smartphone performs speech recognition, GPS-based route tracking, YOLO-based object detection, and speech synthesis. The wearable unit runs an independent safety loop that issues emergency warnings without the smartphone, and all speech output follows a strict priority policy. In trace-driven tests, all 247 application checks and all 36 firmware tests passed, and a simulated 240 m walk produced each expected message exactly once. Functional tests on the hardware confirmed BLE communication, speech playback, voice recording, pedestrian detection, and emergency warning. Evaluation with blind and low-vision participants remains future work.</p>
+								<p><strong>Keywords:</strong> assistive technology, blind navigation, wearable sensing, object detection, Bluetooth Low Energy</p>
+
+
+							<footer>
+								<a href="#motivation" class="button scrolly">Motivation</a>
+							</footer>
+
+						</div>
+					</section>
+
+				<!-- Portfolio -->
+					<section id="motivation" class="two">
+						<div class="container">
+
+							<header>
+								<h2>Motivation</h2>
+							</header>
+
+							<h3 align="left">Background</h3>
+
+							<p align="left">The World Health Organization estimates that at least 2.2 billion people worldwide live with a near or distance vision impairment [1]. For blind and low-vision pedestrians, travel to an unfamiliar destination involves two distinct tasks: <em>wayfinding</em>, which is following a route to the destination, and <em>obstacle avoidance</em> along that route.</p>
+
+							<p align="left">The white cane supports obstacle avoidance at close range, but it conveys no route information and cannot give early warning of an approaching bicycle or car. Conventional smartphone navigation applications support wayfinding, but they are designed primarily around a visual interface and do not sense the user's immediate surroundings.</p>
+
+							<h3 align="left">Related Work</h3>
+
+							<p align="left">Several systems address one or both of these tasks. NavCog3 is a smartphone-based assistant that provides turn-by-turn guidance and semantic information about the surroundings in indoor environments [2]. Microsoft Soundscape uses three-dimensional audio cues to increase the user's awareness of the surroundings instead of giving step-by-step directions [3]. The WeWALK smart cane adds upper-body obstacle detection and voice navigation to a white cane [4].</p>
+
+							<p align="left">NavAid explores a different configuration: a body-worn unit that combines camera-based recognition of obstacle types, radar and ultrasonic ranging, and outdoor route guidance, together with an explicit policy for arbitrating between the resulting messages.</p>
+
+							<h3 align="left">Objectives</h3>
+
+							<p align="left">The system was designed to meet the following objectives:</p>
+
+							<ul class="default" align="left">
+								<li align="left"><strong>Voice-based input.</strong> The user specifies a destination by voice, without typing or locating small touch targets.</li>
+								<li align="left"><strong>Route guidance.</strong> Walking instructions are spoken in English and synchronized with the user's measured position.</li>
+								<li align="left"><strong>Obstacle warning.</strong> The system reports pedestrians, bicycles, and cars ahead and, where appropriate, suggests a direction of avoidance.</li>
+								<li align="left"><strong>Local safety.</strong> Warnings about very close obstacles do not depend on the smartphone or the wireless link.</li>
+								<li align="left"><strong>Coherent speech output.</strong> Urgent messages take precedence, and outdated messages are discarded.</li>
+							</ul>
+
+						</div>
+					</section>
+
+
+					<section id="system" class="three">
+						<div class="container">
+
+							<header>
+								<h2>System</h2>
+							</header>
+
+							<p align="left">NavAid consists of a wearable unit based on an ESP32-S3 microcontroller [5] running MicroPython [6] and an iPhone application written in SwiftUI. The two components communicate over BLE. Sensing and audio output are performed on the wearable unit, whereas computationally intensive processing is performed on the smartphone. The smartphone accesses Google Maps Platform [7] directly, so no dedicated project server is required.</p>
+
+							<h3 align="left">Architecture</h3>
+
+							<p align="left">Figure 1 shows the main components of the system and the data exchanged between them.</p>
+
+							<article class="item">
+								<a href="images/architecture.png" class="image fit"><img src="images/architecture.png" alt="NavAid system architecture: ESP32-S3 wearable, Bluetooth LE links, iPhone app and Google Maps" /></a>
+								<header>
+									<h3>Figure 1. System architecture and data flow</h3>
+								</header>
+							</article>
+
+							<p align="left"><strong>Wearable unit to smartphone.</strong> The wearable unit transmits 160&times;120 pixel camera frames, a 5 s recording of the spoken destination, and status events. These events include the start of a recording, the playback state of each speech clip, and the start and end of an emergency.</p>
+
+							<p align="left"><strong>Smartphone processing.</strong> The application transcribes the recording with Apple's Speech framework [8], obtains the destination and a walking route from the Google Places and Routes APIs [7], and tracks the user's progress with the iPhone's location service. A YOLO object detector analyzes the received camera frames. All route instructions and obstacle alerts are synthesized in US English on the smartphone and placed in a single priority queue.</p>
+
+							<p align="left"><strong>Smartphone to wearable unit.</strong> Speech is transmitted as short audio clips and played by the speaker of the wearable unit, so the user needs neither to hold the smartphone nor to wear headphones while walking. Route status is transmitted as JSON messages.</p>
+
+							<p align="left"><strong>Local safety loop.</strong> The ESP32-S3 reads the radar and the ultrasonic sensors directly. The radar is worn on the back and faces backward, so it complements the camera, which observes the area in front of the user. When the ESP32-S3 detects an emergency, it interrupts all other speech and plays a locally stored warning ("Danger, stop."). This path is independent of both the smartphone and the BLE connection.</p>
+
+							<p align="left"><strong>Design evolution.</strong> An earlier prototype sent every recording and GPS fix to a cloud server (FastAPI with faster-whisper speech recognition). These functions were subsequently moved to the smartphone. This change removed one network hop per request and the need to operate a server, and it allowed speech recognition to run on the device where supported.</p>
+
+							<h3 align="left">Technical Components</h3>
+
+							<p align="left"><strong>1. Wearable hardware.</strong> Table 1 lists the hardware components of the wearable unit and their interfaces to the ESP32-S3.</p>
+
+							<p align="left"><strong>Table 1.</strong> Hardware components of the wearable unit</p>
+
+							<table class="default">
+								<thead>
+									<tr><th>Component</th><th>Interface</th><th>Function</th></tr>
+								</thead>
+								<tbody>
+									<tr><td>Freenove ESP32-S3 WROOM camera board [5]</td><td>BLE</td><td>Main controller and wireless communication</td></tr>
+									<tr><td>GC0308 camera</td><td>DVP</td><td>160&times;120 RGB565 frames for obstacle detection</td></tr>
+									<tr><td>INMP441 MEMS microphone [9]</td><td>I2S0</td><td>5 s destination recording (16 kHz, 16-bit)</td></tr>
+									<tr><td>I2S amplifier and speaker</td><td>I2S1</td><td>Playback of speech clips (8 kHz) and the emergency warning</td></tr>
+									<tr><td>HLK-LD2451 radar [10]</td><td>UART, 115200 baud</td><td>Distance, angle, speed, and direction of moving targets behind the user</td></tr>
+									<tr><td>2&times; HC-SR04 ultrasonic sensors</td><td>GPIO (trigger / echo)</td><td>Short-range distance measurement</td></tr>
+									<tr><td>Push button</td><td>GPIO</td><td>Start of a destination recording</td></tr>
+								</tbody>
+							</table>
+
+							<p align="left"><strong>2. Communication protocol.</strong> A custom BLE GATT service defines five characteristics: <em>VIDEO</em> (camera frames divided into packets with a 6-byte header containing the frame identifier, offset, and length), <em>AUDIO</em> (recorded PCM samples), <em>TX</em> (JSON events from the wearable unit), <em>RX</em> (JSON commands to the wearable unit), and <em>SPEAKER</em> (speech clips as 8 kHz, 16-bit PCM). A handshake identifies the protocol version supported by the firmware. The wearable unit reports when each speech clip starts, finishes, or is dropped, and the application can cancel a clip during transmission if it becomes outdated.</p>
+
+							<p align="left"><strong>3. Voice input.</strong> A recording is started from the application or with the push button. The first 0.5 s of microphone data are discarded while the signal settles; the following 5 s are recorded and transmitted to the smartphone. The Speech framework [8] transcribes the recording in US English, and the application extracts the destination from phrases such as "Take me to&hellip;", "Navigate to&hellip;", or "I want to go to&hellip;".</p>
+
+							<p align="left"><strong>4. Route guidance.</strong> The application queries the Places API with a location bias of 2 km around the user and requests a walking route from the Routes API. The user's position is then evaluated every 2 s. A GPS fix is rejected if its reported accuracy is worse than 65 m, if it is older than 10 s, or if its coordinates are (0,&nbsp;0). Each turn is announced 20 m in advance ("In 20 meters, turn left.") and again at the turn ("Turn left."). Every route step has a unique identifier, which prevents repeated announcements when positioning noise moves the estimated position back and forth across a corner.</p>
+
+							<p align="left">A new route is requested when two consecutive fixes deviate from the route by more than the greater of 25 m and 1.5 times the reported accuracy. Arrival is announced within 15 m of the destination or of the end of the route.</p>
+
+							<p align="left"><strong>5. Obstacle detection.</strong> A YOLO detector [11], [12] trained on the COCO dataset [13] and converted to Core ML processes the camera frames on the smartphone. Detected pedestrians, bicycles, and cars are tracked across frames, and each object is assigned to the left (0&ndash;40%), center (40&ndash;60%), or right (60&ndash;100%) region of the image width. An alert requires the object to appear in the same region in at least two of the last three frames. The following rules then apply:</p>
+
+							<ul class="default" align="left">
+								<li align="left">An object in the center region produces a class-specific alert: "Pedestrian ahead.", "Bicycle ahead.", or "Car ahead."</li>
+								<li align="left">An object in a lateral region whose bounding box covers at least 5% of the image produces directional advice: "Go right." for an object on the left and "Go left." for an object on the right. No advice is given when both sides are occupied.</li>
+								<li align="left">An object is not announced again until it has left the corresponding region, and alerts older than 3 s are discarded.</li>
+							</ul>
+
+							<p align="left"><strong>6. On-board safety loop.</strong> The radar is worn on the back and faces backward. For each target, it reports the angle <em>&theta;</em> relative to the radar axis, the distance <em>d</em>, the direction of motion (approaching or not), the speed <em>v</em>, and the signal-to-noise ratio (SNR). For an approaching target with <em>v</em> &gt; 0, the time to collision is computed as TTC = <em>d</em> / <em>v</em>; it is limited to 20 s, and this limit is also used for all other targets. Figure 2 shows the neural network that estimates the risk level from these measurements.</p>
+
+							<article class="item">
+								<a href="images/risk_network.png" class="image fit"><img src="images/risk_network.png" alt="Risk network: angle, distance, speed and direction of a radar target are converted into seven features, followed by two hidden layers of 32 units, two output scores, three risk levels and a rule-based check" /></a>
+								<header>
+									<h3>Figure 2. Neural network for radar risk classification (six of the 32 units per hidden layer are drawn)</h3>
+								</header>
+							</article>
+
+							<p align="left">The network is an ordinal classifier with seven input features. Six of them are hyperbolic tangent functions centered at or just above the boundaries between the risk levels: 2 m and 4 m for the distance, 20&deg; and 45&deg; for the angle, and 2 s and 4 s for the TTC. The features therefore respond most strongly to small changes near these boundaries. The seventh feature indicates whether the target is approaching. The speed influences the network only through the TTC, and the SNR is not used.</p>
+
+							<p align="left">The two output scores encode the ordered levels minor, moderate, and emergency: <em>z</em><sub>1</sub> separates minor from the higher levels, and <em>z</em><sub>2</sub> separates emergency from the lower levels. If several targets are present, the highest level is used, and only the emergency level triggers the warning.</p>
+
+							<p align="left">The network was trained in PyTorch on annotated data recorded with the radar of the wearable unit. The data cover targets directly behind the user and toward the left and right. Because the network receives the absolute angle <span class="math">|<em>&theta;</em>|</span>, targets on the left and on the right are treated symmetrically. The network has 1,378 parameters (5.5 KB as float32 values). The firmware evaluates it on the ESP32-S3 with the same weights as the PyTorch reference implementation.</p>
+
+							<p align="left">A rule-based check can override the network. It distinguishes a central region around the radar axis, directly behind the user (<span class="math">|<em>&theta;</em>|</span> &le; 20&deg;), a lateral region (20&deg; &lt; <span class="math">|<em>&theta;</em>|</span> &le; 45&deg;), and all other directions. A target is always classified as an emergency in either of two cases: (i) it is in the central region and <em>d</em> &le; 2 m or TTC &le; 2 s; or (ii) it is in the lateral region, <em>d</em> &le; 2 m, and it is approaching.</p>
+
+							<p align="left">The ultrasonic sensors are evaluated separately, and a distance of 50 cm or less is classified as an emergency. The final risk level is the higher of the radar and ultrasonic levels. Sensor readings older than 250 ms are discarded.</p>
+
+							<p align="left"><strong>7. Speech output and arbitration.</strong> Speech is synthesized with the text-to-speech function of iOS [8] and converted to 8 kHz PCM for the wearable unit. All messages follow a strict priority order: <strong>on-board emergency &gt; route instructions &gt; obstacle alerts</strong>. An emergency suspends all other speech. Once it has ended, an interrupted route instruction is repeated from its beginning, whereas an expired obstacle alert is discarded. When the user selects a new destination, pending speech is cancelled on both devices.</p>
+
+							<p align="left"><strong>8. Accessible user interface.</strong> The main screen contains two large buttons: the upper half of the screen reconnects the wearable unit, and the lower half starts a recording. Each press is confirmed by vibration and a short spoken message, or by VoiceOver if it is active. The smartphone remains silent while the wearable unit is recording, so that its speech is not captured by the microphone. The settings screen contains the Google API key, the location status, a control to end navigation, and the connection controls for the wearable unit.</p>
+
+							<h3 align="left">Prototype</h3>
+
+							<p align="left">The prototype consists of a Freenove ESP32-S3 camera board with the microphone, amplifier, speaker, radar, and two ultrasonic sensors connected to its GPIO pins. The application requires iOS 17 or later. Figure 3 shows the main screen and the settings screen, captured in the iOS Simulator, which provides neither BLE nor GPS hardware.</p>
+
+							<!-- Add a photo of the wearable prototype here, for example:
+							<article class="item">
+								<a href="images/prototype.jpg" class="image fit"><img src="images/prototype.jpg" alt="NavAid wearable prototype" /></a>
+								<header>
+									<h3>The NavAid wearable prototype</h3>
+								</header>
+							</article>
+							-->
+
+							<div class="row">
+								<div class="6u 12u$(mobile)">
+									<article class="item">
+										<a href="images/app_main.jpg" class="image fit"><img src="images/app_main.jpg" alt="Main screen with two large buttons: Reconnect and Say Destination" /></a>
+										<header>
+											<h3>Figure 3(a). Main screen</h3>
+										</header>
+									</article>
+								</div>
+								<div class="6u$ 12u$(mobile)">
+									<article class="item">
+										<a href="images/app_settings.jpg" class="image fit"><img src="images/app_settings.jpg" alt="Settings screen with the Google API key, location status, End Navigation and the ESP32 connection controls" /></a>
+										<header>
+											<h3>Figure 3(b). Settings screen</h3>
+										</header>
+									</article>
+								</div>
+							</div>
+
+
+
+						</div>
+					</section>
+
+
+					<section id="results" class="two">
+						<div class="container">
+
+							<header>
+								<h2>Results</h2>
+							</header>
+
+							<h3 align="left">Automated Testing</h3>
+
+							<p align="left">Outdoor trials with the complete hardware are time-consuming and difficult to reproduce. A trace-driven test framework was therefore developed that runs on a Mac without an iPhone, an ESP32, or a Google API key. A scripted walk, simulated Google responses, and time-stamped object detections are supplied to the navigation and speech modules of the application. The resulting BLE writes are recorded and replayed through the firmware modules to determine which messages the speaker would play. Hardware-dependent functions, such as BLE interrupts, I2S, and the clock, are replaced by software substitutes.</p>
+
+							<p align="left">Table 2 summarizes the results. These tests verify the program logic; they do not measure the accuracy of speech recognition, object detection, or positioning.</p>
+
+							<p align="left"><strong>Table 2.</strong> Results of the automated tests</p>
+
+							<table class="default">
+								<thead>
+									<tr><th>Test suite</th><th>Scope</th><th>Result</th></tr>
+								</thead>
+								<tbody>
+									<tr><td>Application (Swift)</td><td>Simulated walk, GPS filtering, processing of recordings (with a simulated recognizer), message wording, obstacle alerts and directional advice, speech priority, cancellation, reconnection, and change of destination</td><td>247 of 247 checks passed</td></tr>
+									<tr><td>Firmware replay (pytest)</td><td>BLE message handling, speech clip parsing and playback order, recording requests, and emergency reports</td><td>36 of 36 tests passed</td></tr>
+								</tbody>
+							</table>
+
+							<p align="left">Figure 4 shows the simulated walk. The input included a stationary period, a fix with a reported accuracy of &plusmn;120 m, a fix that was 30 s old, a fix at (0,&nbsp;0), and positional drift across both corners. The application nevertheless produced exactly six messages: the route overview, an advance notice and a turn instruction for each corner, and the arrival message. Both consecutive "Turn left" instructions were spoken, because each route step has its own identifier.</p>
+
+							<article class="item">
+								<a href="images/walk_test.png" class="image fit"><img src="images/walk_test.png" alt="Map of a simulated 240 m walk with three legs and the six sentences spoken along it" /></a>
+								<header>
+									<h3>Figure 4. Simulated 240 m walk with two left turns. Numbered markers indicate where each message was spoken</h3>
+								</header>
+							</article>
+
+							<h3 align="left">Comparison of the Risk Network with the Rule-Based Check</h3>
+
+							<p align="left">The risk network was compared with the rule-based check to determine how far the two methods agree. The comparison covered all integer-valued radar readings with a distance of 1&ndash;20 m, an angle of &minus;60&deg; to 60&deg;, a speed of 0&ndash;60 km/h, and both directions of motion, which gives 295,240 readings. The override was disabled, and the rules served as the reference. The analysis therefore measures consistency, not accuracy under real conditions.</p>
+
+							<p align="left"><strong>Table 3.</strong> Risk levels assigned by the rule-based check and by the network (number of readings)</p>
+
+							<table class="default">
+								<thead>
+									<tr><th>Rule-based level</th><th>Network: minor</th><th>Network: moderate</th><th>Network: emergency</th><th>Agreement</th></tr>
+								</thead>
+								<tbody>
+									<tr><td>Minor</td><td>157,576</td><td>17,888</td><td>0</td><td>89.8%</td></tr>
+									<tr><td>Moderate</td><td>1,156</td><td>69,344</td><td>3,734</td><td>93.4%</td></tr>
+									<tr><td>Emergency</td><td>0</td><td>7,560</td><td>37,982</td><td>83.4%</td></tr>
+								</tbody>
+							</table>
+
+							<p align="left">As Table 3 shows, the two methods agreed for 89.7% of all readings. The network classified 16.6% of the rule-based emergencies as moderate, but none as minor. Of these cases, 98.1% occurred at a distance of 1&ndash;2 m, close to the boundary of the emergency region. Because the rule-based check overrides the network, the wearable unit still issues a warning in all of these cases. The result shows that the network should not be used without the rule-based check.</p>
+
+							<h3 align="left">Hardware Validation</h3>
+
+							<p align="left">Functional tests were conducted during development with the wearable unit and an iPhone. Table 4 summarizes the qualitative observations.</p>
+
+							<p align="left"><strong>Table 4.</strong> Observations from the hardware tests</p>
+
+							<table class="default">
+								<thead>
+									<tr><th>Function</th><th>Observation</th></tr>
+								</thead>
+								<tbody>
+									<tr><td>BLE connection</td><td>The application connected to the wearable unit and completed the protocol handshake.</td></tr>
+									<tr><td>Speech playback</td><td>English sentences synthesized on the iPhone were received and played completely by the wearable unit (for example, a 3.3 s sentence of approximately 53 KB).</td></tr>
+									<tr><td>Object detection</td><td>Camera frames were received by the smartphone, and pedestrians in front of the camera were detected.</td></tr>
+									<tr><td>Voice recording</td><td>After the correction described below, the 5 s recordings contained clear speech.</td></tr>
+									<tr><td>Emergency warning</td><td>An object a few centimeters from an ultrasonic sensor triggered the on-board warning, and the application suspended its own speech.</td></tr>
+								</tbody>
+							</table>
+
+							<h3 align="left">Case Study: Corrupted Microphone Data</h3>
+
+							<p align="left">The most significant implementation problem concerned the microphone. A stand-alone test script produced clear recordings, whereas the same code within the complete firmware produced severe noise, and speech recognition returned no text. Figure 5 shows an affected recording. Of all samples, 49% are clipped at full scale, which indicates incorrect decoding of the sample format rather than acoustic noise.</p>
+
+							<article class="item">
+								<a href="images/mic_bug.png" class="image fit"><img src="images/mic_bug.png" alt="Waveform of a corrupted recording: almost half of the samples are clipped at full scale" /></a>
+								<header>
+									<h3>Figure 5. Recording transmitted by the wearable unit before the correction</h3>
+								</header>
+							</article>
+
+							<p align="left">The fault was traced to the receive configuration register of the I2S0 peripheral of the ESP32-S3 [14]. Within the complete firmware, its byte-order and bit-order settings no longer matched the data format of the microphone. The firmware now reads this register at the start of each recording, restores the little-endian, most-significant-bit-first, left-aligned format if necessary, and verifies the result. The same approach was already in use for the speaker on I2S1. Recordings made after this correction contained clear speech.</p>
+
+							<h3 align="left">Limitations and Future Work</h3>
+
+							<ul class="default" align="left">
+								<li align="left"><strong>Quantitative evaluation.</strong> The accuracy of speech recognition, object detection, and risk classification, as well as the end-to-end latency, has not been quantified under real conditions. The comparison in Table 3 measures only the consistency of two methods. Measurements on labeled field data are required.</li>
+								<li align="left"><strong>User evaluation.</strong> The directional advice and extended outdoor walks require further testing. Most importantly, the system has not yet been evaluated with blind and low-vision participants.</li>
+								<li align="left"><strong>Stability of the emergency warning.</strong> A single ultrasonic reading of 50 cm or less triggers the warning. During testing, a sensor partly covered by clothing or a cable caused repeated activation, which also blocked recordings. People and walls within this range can have the same effect. Requiring several consecutive readings and a short clear period before deactivation would reduce this effect.</li>
+								<li align="left"><strong>Video frame rate.</strong> A 160&times;120 frame contains approximately 38 KB and requires more than 200 BLE packets. The resulting rate is estimated from the firmware timing to be at most about one frame per second, so camera-based alerts are slower than the on-board radar and ultrasonic warnings.</li>
+								<li align="left"><strong>Operating conditions.</strong> The system supports only English and depends on GPS. It is therefore unsuitable for indoor use and may be unreliable between tall buildings.</li>
+								<li align="left"><strong>Safety.</strong> NavAid is a research prototype. It is intended to complement, not replace, a white cane or guide dog, and it should not be relied on alone when crossing a street.</li>
+							</ul>
+
+							<h3 align="left">Conclusion</h3>
+
+							<p align="left">This report presented NavAid, a wearable system that integrates voice-based route guidance, camera-based obstacle alerts, and an independent on-board safety loop. Assigning computationally intensive processing to the smartphone and safety-critical sensing to the wearable unit removed the need for a project server and kept emergency warnings independent of the wireless link. Automated tests verified the navigation and speech logic, and functional tests confirmed the operation of the main hardware components. Future work will focus on quantitative field measurements and on evaluation with blind and low-vision users.</p>
+
+						</div>
+					</section>
+
+					<section id="references" class="three">
+						<div class="container">
+
+							<header>
+								<h2>References</h2>
+							</header>
+
+							<p align="left">
+								[1] World Health Organization, <em>World Report on Vision</em>. Geneva, Switzerland: WHO, 2019. [Online]. Available: <a href="https://www.who.int/publications/i/item/9789241516570">who.int</a><br>
+								[2] D. Sato, U. Oh, K. Naito, H. Takagi, K. Kitani, and C. Asakawa, "NavCog3: An evaluation of a smartphone-based blind indoor navigation assistant with semantic features in a large-scale environment," in <em>Proc. 19th Int. ACM SIGACCESS Conf. Computers and Accessibility (ASSETS)</em>, 2017, pp. 270&ndash;279.<br>
+								[3] Microsoft, "Open Source Soundscape." [Online]. Available: <a href="https://github.com/microsoft/soundscape">github.com/microsoft/soundscape</a><br>
+								[4] WeWALK, "WeWALK Smart Cane." [Online]. Available: <a href="https://wewalk.io">wewalk.io</a><br>
+								[5] Freenove, "ESP32-S3 WROOM board documentation." [Online]. Available: <a href="https://docs.freenove.com/projects/fnk0085/en/latest/">docs.freenove.com</a><br>
+								[6] MicroPython, "Quick reference for the ESP32." [Online]. Available: <a href="https://docs.micropython.org/en/latest/esp32/quickref.html">docs.micropython.org</a><br>
+								[7] Google, "Google Maps Platform documentation: Places API (New) and Routes API." [Online]. Available: <a href="https://developers.google.com/maps/documentation">developers.google.com/maps/documentation</a><br>
+								[8] Apple, "Apple Developer Documentation: Speech, Core ML, Core Bluetooth, and AVSpeechSynthesizer." [Online]. Available: <a href="https://developer.apple.com/documentation">developer.apple.com/documentation</a><br>
+								[9] InvenSense (TDK), "INMP441 omnidirectional MEMS microphone with I2S output," datasheet.<br>
+								[10] Hi-Link, "HLK-LD2451 radar module," user manual.<br>
+								[11] J. Redmon, S. Divvala, R. Girshick, and A. Farhadi, "You only look once: Unified, real-time object detection," in <em>Proc. IEEE Conf. Computer Vision and Pattern Recognition (CVPR)</em>, 2016, pp. 779&ndash;788.<br>
+								[12] Ultralytics, "Ultralytics YOLO documentation." [Online]. Available: <a href="https://docs.ultralytics.com">docs.ultralytics.com</a><br>
+								[13] T.-Y. Lin <em>et al.</em>, "Microsoft COCO: Common objects in context," in <em>Proc. European Conf. Computer Vision (ECCV)</em>, 2014, pp. 740&ndash;755.<br>
+								[14] Espressif Systems, <em>ESP32-S3 Technical Reference Manual</em>. [Online]. Available: <a href="https://www.espressif.com/en/support/documents/technical-documents">espressif.com</a>
+							</p>
+
+						</div>
+					</section>
+
+
+				<!-- About Me -->
+					<section id="team" class="two">
+						<div class="container">
+
+							<header>
+								<h2>Our Team</h2>
+							</header>
+
+							<!-- <a href="#" class="image featured"><img src="images/pic08.jpg" alt="" /></a> -->
+
+
+							<div class="row">
+								<div class="4u 12u$(mobile)">
+									<article class="item">
+										<a href="images/team_hongyi_hao.jpg" class="image fit"><img src="images/team_hongyi_hao.jpg" alt="Hongyi Hao" /></a>
+										<header>
+											<h3>Hongyi Hao</h3>
+											<p>hh3224<br>iPhone application and hardware&ndash;software integration<br><a href="https://hongyihao-fox.github.io">hongyihao-fox.github.io</a></p>
+										</header>
+									</article>
+								</div>
+								<div class="4u 12u$(mobile)">
+									<article class="item">
+										<a href="images/team_ruize_zhang.jpg" class="image fit"><img src="images/team_ruize_zhang.jpg" alt="Ruize Zhang" /></a>
+										<header>
+											<h3>Ruize Zhang</h3>
+											<p>rz2818<br>Neural network training for emergency detection<br><a href="mailto:rz2818@columbia.edu">rz2818@columbia.edu</a></p>
+										</header>
+									</article>
+								</div>
+								<div class="4u$ 12u$(mobile)">
+									<article class="item">
+										<a href="images/team_xiyang_ling.jpg" class="image fit"><img src="images/team_xiyang_ling.jpg" alt="Xiyang Ling" /></a>
+										<header>
+											<h3>Xiyang Ling</h3>
+											<p>xl3691<br>Hardware development of the wearable unit<br><a href="mailto:xl3691@columbia.edu">xl3691@columbia.edu</a></p>
+										</header>
+									</article>
+								</div>
+							</div>
+
+						</div>
+					</section>
+
+				<!-- Contact -->
+					<section id="contact" class="four">
+						<div class="container">
+
+							<header>
+								<h2>Contact</h2>
+							</header>
+
+							<h3 align="left">Team Members</h3>
+
+							<table class="default">
+								<thead>
+									<tr><th>Name</th><th>Topics</th><th>Contact</th></tr>
+								</thead>
+								<tbody>
+									<tr><td>Hongyi Hao</td><td>iPhone application and system integration</td><td><a href="mailto:hh3224@columbia.edu">hh3224@columbia.edu</a><br><a href="https://hongyihao-fox.github.io">hongyihao-fox.github.io</a></td></tr>
+									<tr><td>Ruize Zhang</td><td>Neural network for emergency detection</td><td><a href="mailto:rz2818@columbia.edu">rz2818@columbia.edu</a></td></tr>
+									<tr><td>Xiyang Ling</td><td>Hardware of the wearable unit</td><td><a href="mailto:xl3691@columbia.edu">xl3691@columbia.edu</a></td></tr>
+								</tbody>
+							</table>
+
+							<h3 align="left">Project Resources</h3>
+
+							<ul class="default" align="left">
+								<li align="left"><strong>Source code:</strong> <a href="https://github.com/zrz20040203-droid/AIoT-course-project">github.com/zrz20040203-droid/AIoT-course-project</a></li>
+								<li align="left"><strong>Demo video:</strong> <a href="https://www.youtube.com/watch?v=8vr1VYLeUBI">youtube.com/watch?v=8vr1VYLeUBI</a></li>
+							</ul>
+
+							<h3 align="left">Course</h3>
+
+							<ul class="default" align="left">
+								<li align="left"><strong>Title:</strong> EECS E4764 Artificial Intelligence of Things, Fall 2026</li>
+								<li align="left"><strong>Instructor:</strong> <a href="https://www.engineering.columbia.edu/faculty-staff/directory/xiaofan-fred-jiang">Professor Xiaofan (Fred) Jiang</a></li>
+								<li align="left"><strong>Department:</strong> <a href="http://www.ee.columbia.edu">Department of Electrical Engineering, Columbia University</a></li>
+							</ul>
+
+
+							<!-- <form method="post" action="#">
+								<div class="row">
+									<div class="6u 12u$(mobile)"><input type="text" name="name" placeholder="Name" /></div>
+									<div class="6u$ 12u$(mobile)"><input type="text" name="email" placeholder="Email" /></div>
+									<div class="12u$">
+										<textarea name="message" placeholder="Message"></textarea>
+									</div>
+									<div class="12u$">
+										<input type="submit" value="Send Message" />
+									</div>
+								</div>
+							</form> -->
+
+						</div>
+					</section>
+
+			</div>
+
+		<!-- Footer -->
+			<div id="footer">
+
+				<!-- Copyright -->
+					<ul class="copyright">
+						<li>&copy; NavAid IoT Project | All rights reserved.</li><li>Design: <a href="http://html5up.net">HTML5 UP</a></li>
+					</ul>
+
+			</div>
+
+		<!-- Scripts -->
+			<script src="assets/js/jquery.min.js"></script>
+			<script src="assets/js/jquery.scrolly.min.js"></script>
+			<script src="assets/js/jquery.scrollzer.min.js"></script>
+			<script src="assets/js/skel.min.js"></script>
+			<script src="assets/js/util.js"></script>
+			<!--[if lte IE 8]><script src="assets/js/ie/respond.min.js"></script><![endif]-->
+			<script src="assets/js/main.js"></script>
+
+	</body>
+</html>

@@ -41,12 +41,9 @@ enum Geo {
     static func extractDestination(_ text: String) -> String {
         let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var destination = original
-        while let last = destination.last, "。？！？，,.!? ".contains(last) { destination.removeLast() }
-        let chinese = #"^(?:请问|请)?(?:带我去|带我到|导航到|导航去|我要去|我想去|去)\s*"#
-        let english = #"^(?:please\s+)?(?:(?:can you)\s+)?(?:take me to|navigate to|go to|guide me to|how do i get to|i want to go to)\s*(?:the\s+)?"#
-        destination = destination.replacingOccurrences(of: chinese, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
-        destination = destination.replacingOccurrences(of: english, with: "", options: [.regularExpression, .caseInsensitive])
+        while let last = destination.last, ",.!? ".contains(last) { destination.removeLast() }
+        let prefix = #"^(?:please\s+)?(?:(?:can you)\s+)?(?:take me to|navigate to|go to|guide me to|how do i get to|i want to go to)\s*(?:the\s+)?"#
+        destination = destination.replacingOccurrences(of: prefix, with: "", options: [.regularExpression, .caseInsensitive])
             .trimmingCharacters(in: .whitespaces)
         return destination.isEmpty ? original : destination
     }
@@ -75,14 +72,13 @@ enum FixFilter {
 
     // Pass nil when accuracy or age is unavailable; ESP32 messages may omit them.
     static func check(
-        lat: Double, lng: Double, accuracy: Double?, age: Double?,
-        simulated: Bool = false, allowSimulated: Bool = false
+        lat: Double, lng: Double, accuracy: Double?, age: Double?, simulated: Bool = false
     ) -> FixCheck {
         guard lat.isFinite, lng.isFinite, abs(lat) <= 90, abs(lng) <= 180, lat != 0 || lng != 0 else { return .invalid }
         if let accuracy, !(accuracy >= 0) { return .invalid }
-        if simulated && !allowSimulated { return .simulated }
+        if simulated { return .simulated }
         if let age, age > maxAgeS { return .stale }
-        if let accuracy, !simulated, accuracy > maxAccuracyM { return .inaccurate }
+        if let accuracy, accuracy > maxAccuracyM { return .inaccurate }
         return .ok
     }
 }

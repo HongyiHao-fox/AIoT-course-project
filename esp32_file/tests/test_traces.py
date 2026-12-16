@@ -45,7 +45,7 @@ def replay(board, events, version):
 
 
 def test_all_traces_present():
-    assert sorted(path.name.split(".")[0] for path in PATHS) == EXPECTED, "先运行 app/Tests/run_tests.sh 生成轨迹"
+    assert sorted(path.name.split(".")[0] for path in PATHS) == EXPECTED, "Run app/Tests/run_tests.sh first to generate the traces"
 
 
 @pytest.mark.parametrize("path", PATHS, ids=[path.name.split(".")[0] for path in PATHS])
@@ -54,7 +54,7 @@ def test_trace(board, path, capsys):
     version = expect.get("firmware_version", 2)
     hellos = replay(board, events, version)
     with capsys.disabled():
-        print("\n{}：ESP32 喇叭实际播出".format(path.name.split(".")[0]))
+        print("\n{}: what the ESP32 speaker played".format(path.name.split(".")[0]))
         print(board.timeline())
 
     assert board.heard == expect["heard"]

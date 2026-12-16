@@ -75,19 +75,19 @@ struct TimelineRow {
 func printTimeline(_ rows: [TimelineRow]) {
     var quiet = 0
     for row in rows {
-        if row.said.isEmpty && !row.label.contains("丢弃") && !row.label.contains("停留") && !row.label.contains("漂移")
-            && !row.label.contains("到达后") {
+        if row.said.isEmpty && !row.label.contains("rejected") && !row.label.contains("Standing still") && !row.label.contains("GPS drift")
+            && !row.label.contains("after arrival") {
             quiet += 1
             continue
         }
         if quiet > 0 {
-            print("        （\(quiet) 个正常 GPS，不说话）")
+            print("        (\(quiet) normal GPS fixes, nothing said)")
             quiet = 0
         }
         let said = row.said.isEmpty ? "—" : row.said.map { "\"\($0)\"" }.joined(separator: " ")
         print(String(format: "  %6.1f s  %@  →  %@", row.time, row.label, said))
     }
-    if quiet > 0 { print("        （\(quiet) 个正常 GPS，不说话）") }
+    if quiet > 0 { print("        (\(quiet) normal GPS fixes, nothing said)") }
 }
 
 // Scenario 1: on-device navigation (LocalNavigator with mocked Google responses).
@@ -102,15 +102,15 @@ func walkLocal(_ fixture: WalkFixture, traces: URL?) async throws -> (rows: [Tim
         var label = event.label
         if event.kind == "dest" {
             messages = try await navigator.setDestination(heard: event.text)
-            label += "（\(event.text)）"
+            label += " (\(event.text))"
         } else {
             let fix = FixFilter.check(lat: event.point.lat, lng: event.point.lng, accuracy: event.accuracy, age: event.age)
             guard fix == .ok else {
-                rows.append(TimelineRow(time: event.time, label: "\(label)（\(fix.reason)，丢弃）", said: []))
-                check(event.usable == false, "Python 那边也认为「\(event.label)」不能用")
+                rows.append(TimelineRow(time: event.time, label: "\(label) (\(fix.reason), rejected)", said: []))
+                check(event.usable == false, "Python also rejects \"\(event.label)\"")
                 continue
             }
-            check(event.usable == true, "Python 那边也认为「\(event.label)」能用")
+            check(event.usable == true, "Python also accepts \"\(event.label)\"")
             messages = try await navigator.updateLocation(event.point, accuracy: event.accuracy)
         }
         let said = messages.flatMap { rig.center.handle($0) }
@@ -122,37 +122,37 @@ func walkLocal(_ fixture: WalkFixture, traces: URL?) async throws -> (rows: [Tim
 }
 
 func navigationTests(fixture: WalkFixture, traces: URL?) async throws {
-    section("场景 1（本机导航）：直行、接近路口、原地停留、坏定位、路口漂移、连续两个左转、到达")
+    section("Scenario 1 (on-device navigation): straight, near a corner, standing still, bad fixes, drift at a corner, two left turns in a row, arrival")
     let local = try await walkLocal(fixture, traces: traces)
     printTimeline(local.rows)
     let said = local.rows.flatMap(\.said)
-    expectEqual(said, walkExpected, "本机导航：播报的英文句子和顺序")
-    expectEqual(Set(said).count, said.count, "本机导航：没有重复的句子")
-    expectEqual(local.rig.sentTexts, walkExpected, "本机导航：发给 ESP32 扬声器的句子和顺序")
-    expectEqual(local.rig.phoneSaid.map(\.text), walkExpected, "本机导航：iPhone 上说的句子和顺序")
-    expectEqual(local.maps.searches, 1, "整个过程只搜索一次地点")
-    expectEqual(local.maps.routeCalls, 1, "整个过程只请求一次路线（原地停留、漂移都不重算）")
+    expectEqual(said, walkExpected, "on-device navigation: spoken sentences and their order")
+    expectEqual(Set(said).count, said.count, "on-device navigation: no repeated sentences")
+    expectEqual(local.rig.sentTexts, walkExpected, "on-device navigation: sentences sent to the ESP32 speaker and their order")
+    expectEqual(local.rig.phoneSaid.map(\.text), walkExpected, "on-device navigation: sentences spoken on the iPhone and their order")
+    expectEqual(local.maps.searches, 1, "only one place search for the whole walk")
+    expectEqual(local.maps.routeCalls, 1, "only one route request for the whole walk (standing still and drift do not reroute)")
     let reminder = local.rows.first { $0.said.contains("In 20 meters, turn left.") }
-    check(reminder?.label.contains("接近第一个路口") == true, "第一个转弯提醒在剩 19 米时说（\(reminder?.label ?? "没有")）")
+    check(reminder?.label.contains("Near the first corner") == true, "the first turn reminder comes with 19 m left (\(reminder?.label ?? "none"))")
     let arrival = local.rows.first { $0.said.contains("You’ve arrived at Butler Library.") }
-    check(arrival?.label.contains("到达") == true, "到达时说 You’ve arrived（\(arrival?.label ?? "没有")）")
+    check(arrival?.label.contains("Arrived") == true, "says \"You’ve arrived\" on arrival (\(arrival?.label ?? "none"))")
 
-    section("LocalNavigator：行程、路线、步骤编号")
+    section("LocalNavigator: trip, route and step numbers")
     try await navigatorUnitTests(fixture)
 
-    section("GPS 过滤（FixFilter）")
-    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 5, age: 1), .ok, "正常定位")
-    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: -1, age: 1), .invalid, "精度小于 0（无效）")
-    expectEqual(FixFilter.check(lat: 0, lng: 0, accuracy: 5, age: nil), .invalid, "坐标 0,0")
-    expectEqual(FixFilter.check(lat: 95, lng: -73.96, accuracy: 5, age: nil), .invalid, "纬度超出范围")
+    section("GPS filter (FixFilter)")
+    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 5, age: 1), .ok, "normal fix")
+    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: -1, age: 1), .invalid, "negative accuracy (invalid)")
+    expectEqual(FixFilter.check(lat: 0, lng: 0, accuracy: 5, age: nil), .invalid, "coordinates 0,0")
+    expectEqual(FixFilter.check(lat: 95, lng: -73.96, accuracy: 5, age: nil), .invalid, "latitude out of range")
     expectEqual(FixFilter.check(lat: .nan, lng: -73.96, accuracy: 5, age: nil), .invalid, "NaN")
-    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 66, age: 1), .inaccurate, "精度 ±66 米")
-    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 65, age: 1), .ok, "精度 ±65 米（边界）")
-    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 5, age: 11), .stale, "11 秒前的定位")
-    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 5, age: 1, simulated: true), .simulated, "真实模式不用模拟位置")
+    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 66, age: 1), .inaccurate, "accuracy ±66 m")
+    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 65, age: 1), .ok, "accuracy ±65 m (limit)")
+    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 5, age: 11), .stale, "fix from 11 s ago")
+    expectEqual(FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 5, age: 1, simulated: true), .simulated, "simulated locations are not used")
     expectEqual(
-        FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 100, age: 1, simulated: true, allowSimulated: true), .ok,
-        "测试模式接受模拟位置"
+        FixFilter.check(lat: 40.8, lng: -73.96, accuracy: 100, age: 1, simulated: true), .simulated,
+        "an inaccurate simulated location is also rejected as simulated"
     )
 }
 
@@ -167,51 +167,51 @@ func navigatorUnitTests(_ fixture: WalkFixture) async throws {
     let navigator = LocalNavigator { maps }
 
     let waiting = try await navigator.setDestination(heard: "Take me to Butler Library")
-    expectEqual(waiting.map { $0["status"] as? String ?? "" }, ["", "waiting_for_gps", "waiting_for_gps"], "没有 GPS 时等待")
+    expectEqual(waiting.map { $0["status"] as? String ?? "" }, ["", "waiting_for_gps", "waiting_for_gps"], "waits when there is no GPS")
     let trip1 = waiting[1]["trip"] as? String
-    expectEqual(trip1, "L1", "第一个行程编号")
-    expectEqual(waiting[2]["trip"] as? String, trip1, "nav 和 dest 同一个行程")
+    expectEqual(trip1, "L1", "first trip number")
+    expectEqual(waiting[2]["trip"] as? String, trip1, "nav and dest belong to the same trip")
 
     let first = try await navigator.updateLocation(origin, accuracy: 5)
-    expectEqual(first.map { $0["t"] as? String ?? "" }, ["dest", "nav"], "第一次有 GPS：补发 dest，再给 nav")
-    expectEqual(first[1]["route"] as? Int, 1, "第一条路线编号 1")
-    expectEqual(first[1]["step"] as? Int, 0, "从第 0 步开始")
+    expectEqual(first.map { $0["t"] as? String ?? "" }, ["dest", "nav"], "first GPS fix: sends dest again, then nav")
+    expectEqual(first[1]["route"] as? Int, 1, "the first route is number 1")
+    expectEqual(first[1]["step"] as? Int, 0, "starts at step 0")
 
     let lost = offset(origin, north: 50, east: 200)
     _ = try await navigator.updateLocation(lost, accuracy: 5)
-    expectEqual(maps.routeCalls, 1, "偏离一次先不重算（可能是 GPS 跳动）")
+    expectEqual(maps.routeCalls, 1, "no reroute after leaving the route once (may be a GPS jump)")
     let rerouted = try await navigator.updateLocation(lost, accuracy: 5)
-    expectEqual(maps.routeCalls, 2, "连续偏离两次重新规划")
-    expectEqual(rerouted.last?["route"] as? Int, 2, "重新规划后路线编号变成 2")
-    expectEqual(rerouted.last?["trip"] as? String, trip1, "偏航重算不换行程")
+    expectEqual(maps.routeCalls, 2, "reroutes after leaving the route twice in a row")
+    expectEqual(rerouted.last?["route"] as? Int, 2, "the route number becomes 2 after rerouting")
+    expectEqual(rerouted.last?["trip"] as? String, trip1, "rerouting keeps the same trip")
 
     var announcer = RouteAnnouncer()
     for message in waiting + first { _ = announcer.handle(message) }
     let reroutePhrases = announcer.handle(rerouted.last!).map(\.text)
-    expectEqual(reroutePhrases, ["Route updated. Head west on W 120th St."], "偏航重算后播报新路线")
+    expectEqual(reroutePhrases, ["Route updated. Head west on W 120th St."], "announces the new route after rerouting")
 
     let end = fixture.route.steps.last!.end!
     let arrived = try await navigator.updateLocation(end, accuracy: 5)
-    expectEqual(arrived.last?["status"] as? String, "arrived", "到达")
+    expectEqual(arrived.last?["status"] as? String, "arrived", "arrival")
     let callsAtArrival = maps.routeCalls
     let after = try await navigator.updateLocation(offset(end, north: 300), accuracy: 5)
-    expectEqual(after.last?["status"] as? String, "arrived", "到达以后走远仍然是到达（行程结束）")
-    expectEqual(maps.routeCalls, callsAtArrival, "到达以后不再请求 Google")
+    expectEqual(after.last?["status"] as? String, "arrived", "walking away after arrival still means arrived (the trip is over)")
+    expectEqual(maps.routeCalls, callsAtArrival, "no more Google requests after arrival")
 
     let second = try await navigator.setDestination(heard: "Take me to Low Library")
-    expectEqual(second[1]["trip"] as? String, "L2", "换目的地换行程编号")
+    expectEqual(second[1]["trip"] as? String, "L2", "a new destination gets a new trip number")
     let unclear = try await navigator.setDestination(heard: "   ")
-    expectEqual(unclear.last?["status"] as? String, "not_understood", "没听清")
+    expectEqual(unclear.last?["status"] as? String, "not_understood", "speech not understood")
     let still = try await navigator.updateLocation(origin, accuracy: 5)
-    expectEqual(still.last?["trip"] as? String, "L2", "没听清不影响当前行程")
+    expectEqual(still.last?["trip"] as? String, "L2", "speech that was not understood does not affect the current trip")
 
-    expectEqual(navigator.endNavigation(), "L2", "结束导航返回行程编号")
+    expectEqual(navigator.endNavigation(), "L2", "ending navigation returns the trip number")
     let ended = try await navigator.updateLocation(origin, accuracy: 5)
-    expectEqual(ended.map { $0["status"] as? String ?? "" }, ["no_destination"], "结束以后没有目的地")
+    expectEqual(ended.map { $0["status"] as? String ?? "" }, ["no_destination"], "no destination after ending")
 }
 
 func announcerTests() {
-    section("RouteAnnouncer：英文句子（需求里的例子）")
+    section("RouteAnnouncer: English sentences (examples from the requirements)")
     var announcer = RouteAnnouncer()
     let trip = "T1"
     func nav(step: Int, now: String, inM: Int, next: String = "Turn left onto Broadway", route: Int = 1, extra: [String: Any] = [:]) -> [String] {
@@ -222,59 +222,59 @@ func announcerTests() {
         message.merge(extra) { $1 }
         return announcer.handle(message).map(\.text)
     }
-    expectEqual(announcer.handle(["t": "dest", "status": "ok", "name": "Butler Library", "trip": trip]).map(\.text), [], "找到目的地先不说，等路线")
+    expectEqual(announcer.handle(["t": "dest", "status": "ok", "name": "Butler Library", "trip": trip]).map(\.text), [], "says nothing when the destination is found, waits for the route")
     expectEqual(nav(step: 0, now: "Head north on Amsterdam Ave", inM: 150),
-                ["Route to Butler Library: 250 meters, about 3 minutes.", "Head north on Amsterdam Ave."], "路线就绪：概况 + 当前指令")
-    expectEqual(nav(step: 0, now: "Head north on Amsterdam Ave", inM: 60), [], "同一步不重复")
-    expectEqual(nav(step: 0, now: "Head north on Amsterdam Ave", inM: 19), ["In 20 meters, turn left onto Broadway."], "提前提醒")
-    expectEqual(nav(step: 0, now: "Head north on Amsterdam Ave", inM: 12), [], "提醒只说一次")
+                ["Route to Butler Library: 250 meters, about 3 minutes.", "Head north on Amsterdam Ave."], "route ready: overview + current instruction")
+    expectEqual(nav(step: 0, now: "Head north on Amsterdam Ave", inM: 60), [], "the same step is not repeated")
+    expectEqual(nav(step: 0, now: "Head north on Amsterdam Ave", inM: 19), ["In 20 meters, turn left onto Broadway."], "early reminder")
+    expectEqual(nav(step: 0, now: "Head north on Amsterdam Ave", inM: 12), [], "the reminder is said only once")
     expectEqual(nav(step: 1, now: "Turn left onto Broadway", inM: 200, next: "Turn right onto W 116th St"),
-                ["Turn left onto Broadway."], "进入转弯步骤")
-    expectEqual(nav(step: 0, now: "Head north on Amsterdam Ave", inM: 5), [], "旧步骤的消息（GPS 抖回去）也不重复")
+                ["Turn left onto Broadway."], "enters the turn step")
+    expectEqual(nav(step: 0, now: "Head north on Amsterdam Ave", inM: 5), [], "messages from an old step (GPS jumps back) are not repeated")
     expectEqual(announcer.handle(["t": "nav", "status": "arrived", "name": "Butler Library", "trip": trip]).map(\.text),
-                ["You’ve arrived at Butler Library."], "到达")
-    expectEqual(announcer.handle(["t": "nav", "status": "arrived", "name": "Butler Library", "trip": trip]).map(\.text), [], "到达只说一次")
-    expectEqual(nav(step: 1, now: "Turn left onto Broadway", inM: 30), [], "到达以后同一行程的指令不再说")
+                ["You’ve arrived at Butler Library."], "arrival")
+    expectEqual(announcer.handle(["t": "nav", "status": "arrived", "name": "Butler Library", "trip": trip]).map(\.text), [], "arrival is said only once")
+    expectEqual(nav(step: 1, now: "Turn left onto Broadway", inM: 30), [], "no more instructions from the same trip after arrival")
 
     var other = RouteAnnouncer()
-    expectEqual(other.handle(["t": "dest", "status": "waiting_for_gps", "trip": "A"]).map(\.text), ["Got it. Waiting for GPS."], "等待定位")
-    expectEqual(other.handle(["t": "nav", "status": "waiting_for_gps", "trip": "A"]).map(\.text), [], "等待定位只说一次")
-    expectEqual(other.handle(["t": "nav", "status": "route_not_found", "trip": "A"]).map(\.text), ["Sorry, no walking route was found."], "找不到路线")
-    expectEqual(other.handle(["t": "nav", "status": "route_not_found", "trip": "A"]).map(\.text), [], "路线错误只说一次")
+    expectEqual(other.handle(["t": "dest", "status": "waiting_for_gps", "trip": "A"]).map(\.text), ["Got it. Waiting for GPS."], "waiting for GPS")
+    expectEqual(other.handle(["t": "nav", "status": "waiting_for_gps", "trip": "A"]).map(\.text), [], "waiting for GPS is said only once")
+    expectEqual(other.handle(["t": "nav", "status": "route_not_found", "trip": "A"]).map(\.text), ["Sorry, no walking route was found."], "route not found")
+    expectEqual(other.handle(["t": "nav", "status": "route_not_found", "trip": "A"]).map(\.text), [], "the route error is said only once")
     expectEqual(other.handle(["t": "dest", "status": "place_not_found", "trip": "B"]).map(\.text),
-                ["Sorry, I couldn’t find that place. Please try again."], "找不到地点")
-    expectEqual(other.handle(["t": "nav", "status": "place_not_found", "trip": "B"]).map(\.text), [], "dest 和 nav 都说找不到地点时只说一次")
+                ["Sorry, I couldn’t find that place. Please try again."], "place not found")
+    expectEqual(other.handle(["t": "nav", "status": "place_not_found", "trip": "B"]).map(\.text), [], "said only once when both dest and nav report the place was not found")
     expectEqual(other.handle(["t": "dest", "status": "not_understood"]).map(\.text),
-                ["Sorry, I didn’t catch that. Please say it again."], "没听清")
+                ["Sorry, I didn’t catch that. Please say it again."], "speech not understood")
     expectEqual(other.handle(["t": "nav", "status": "ok", "trip": "A", "route": 1, "step": 0, "now": "Head west", "in_m": 80]).map(\.text),
-                [], "换了行程以后，迟到的旧行程消息不播")
-    expectEqual(other.end().map(\.text), ["Navigation ended."], "结束导航")
-    expectEqual(other.end().map(\.text), [], "没有行程时结束不说话")
+                [], "late messages from an old trip are not announced after the trip changes")
+    expectEqual(other.end().map(\.text), ["Navigation ended."], "navigation ended")
+    expectEqual(other.end().map(\.text), [], "ending without a trip says nothing")
 
-    section("RouteAnnouncer：没有 trip / step 的消息不播")
+    section("RouteAnnouncer: messages without trip / step are not announced")
     var untagged = RouteAnnouncer()
-    expectEqual(untagged.handle(["t": "dest", "status": "ok", "name": "Butler Library"]).map(\.text), [], "dest 没有 trip")
+    expectEqual(untagged.handle(["t": "dest", "status": "ok", "name": "Butler Library"]).map(\.text), [], "dest without trip")
     expectEqual(untagged.handle(["t": "nav", "status": "ok", "now": "Head north", "in_m": 50, "left_m": 120, "next": "Turn left"]).map(\.text),
-                [], "nav 没有 trip")
+                [], "nav without trip")
     _ = untagged.handle(["t": "dest", "status": "ok", "name": "Butler Library", "trip": "L1"])
     expectEqual(untagged.handle(["t": "nav", "status": "ok", "trip": "L1", "route": 1, "now": "Head north", "in_m": 50, "left_m": 120]).map(\.text),
-                [], "nav 没有 step 也不播")
+                [], "nav without step is not announced either")
     expectEqual(untagged.handle(["t": "dest", "status": "not_understood"]).map(\.text),
-                ["Sorry, I didn’t catch that. Please say it again."], "not_understood 不需要 trip")
+                ["Sorry, I didn’t catch that. Please say it again."], "not_understood does not need a trip")
 
-    section("距离和时间的说法")
-    expectEqual(RouteAnnouncer.distanceText(43), "45 meters", "100 米以内按 5 米")
-    expectEqual(RouteAnnouncer.distanceText(242), "240 meters", "1 公里以内按 10 米")
-    expectEqual(RouteAnnouncer.distanceText(996), "1 kilometer", "接近 1 公里")
-    expectEqual(RouteAnnouncer.distanceText(1234), "1.2 kilometers", "公里一位小数")
-    expectEqual(RouteAnnouncer.distanceText(2000), "2 kilometers", "整公里")
-    expectEqual(RouteAnnouncer.reminderMeters(18), 20, "提醒距离按 5 米取整")
-    expectEqual(RouteAnnouncer.reminderMeters(2), 5, "提醒距离至少 5 米")
-    expectEqual(RouteAnnouncer.overview("Low Library", leftM: 40), "Route to Low Library: 40 meters, about 1 minute.", "1 分钟用单数")
+    section("Wording of distances and times")
+    expectEqual(RouteAnnouncer.distanceText(43), "45 meters", "steps of 5 m below 100 m")
+    expectEqual(RouteAnnouncer.distanceText(242), "240 meters", "steps of 10 m below 1 km")
+    expectEqual(RouteAnnouncer.distanceText(996), "1 kilometer", "close to 1 km")
+    expectEqual(RouteAnnouncer.distanceText(1234), "1.2 kilometers", "kilometers with one decimal")
+    expectEqual(RouteAnnouncer.distanceText(2000), "2 kilometers", "whole kilometers")
+    expectEqual(RouteAnnouncer.reminderMeters(18), 20, "reminder distance rounded to 5 m")
+    expectEqual(RouteAnnouncer.reminderMeters(2), 5, "reminder distance is at least 5 m")
+    expectEqual(RouteAnnouncer.overview("Low Library", leftM: 40), "Route to Low Library: 40 meters, about 1 minute.", "singular for 1 minute")
     expectEqual(RouteAnnouncer.overview("New York University", leftM: 10_400),
-                "Route to New York University: 10.4 kilometers, about 2 hours 10 minutes.", "超过一小时用小时（真机测试里的 NYU）")
-    expectEqual(RouteAnnouncer.durationText(Int(59 * RouteAnnouncer.metersPerMinute)), "about 59 minutes", "59 分钟还说分钟")
-    expectEqual(RouteAnnouncer.durationText(Int(61 * RouteAnnouncer.metersPerMinute)), "about 1 hour", "1 小时用单数，分钟按 5 分钟取整")
+                "Route to New York University: 10.4 kilometers, about 2 hours 10 minutes.", "uses hours above one hour (NYU from the real-device test)")
+    expectEqual(RouteAnnouncer.durationText(Int(59 * RouteAnnouncer.metersPerMinute)), "about 59 minutes", "59 minutes still uses minutes")
+    expectEqual(RouteAnnouncer.durationText(Int(61 * RouteAnnouncer.metersPerMinute)), "about 1 hour", "singular for 1 hour, minutes rounded to 5")
 }
 
 // Mock speech recognizer that returns prepared results in order.
@@ -293,7 +293,7 @@ final class FakeTranscriber: Transcriber {
 }
 
 func recordingTests(_ fixture: WalkFixture) async throws {
-    section("本机识别 ESP32 的录音（假的识别器）")
+    section("On-device recognition of ESP32 recordings (fake recognizer)")
     let origin = fixture.route.steps[0].start!
     let navigator = LocalNavigator { FakeMaps(place: fixture.place) { _ in fixture.route } }
     _ = try await navigator.updateLocation(origin, accuracy: 5)
@@ -306,35 +306,35 @@ func recordingTests(_ fixture: WalkFixture) async throws {
     var errors: [String] = []
 
     let found = try await navigator.setDestination(recording: wav, transcriber: transcriber) { errors.append($0.localizedDescription) }
-    expectEqual(found.map { $0["t"] as? String ?? "" }, ["heard", "dest", "nav"], "识别出目的地：听到、目的地、第一条指令")
-    expectEqual(found[0]["text"] as? String, "Take me to the Butler Library.", "听到的原话发给 ESP32")
-    expectEqual(found[1]["status"] as? String, "ok", "找到目的地")
-    expectEqual(found[1]["trip"] as? String, "L1", "新行程")
-    expectEqual(transcriber.received, [wav], "录音原样交给识别器")
+    expectEqual(found.map { $0["t"] as? String ?? "" }, ["heard", "dest", "nav"], "destination recognized: heard, destination, first instruction")
+    expectEqual(found[0]["text"] as? String, "Take me to the Butler Library.", "the recognized words are sent to the ESP32")
+    expectEqual(found[1]["status"] as? String, "ok", "destination found")
+    expectEqual(found[1]["trip"] as? String, "L1", "new trip")
+    expectEqual(transcriber.received, [wav], "the recording is passed to the recognizer unchanged")
 
     let silent = try await navigator.setDestination(recording: wav, transcriber: transcriber) { errors.append($0.localizedDescription) }
-    expectEqual(silent.last?["status"] as? String, "not_understood", "录音里没人说话：没听清")
+    expectEqual(silent.last?["status"] as? String, "not_understood", "nobody speaks in the recording: not understood")
 
     let denied = try await navigator.setDestination(recording: wav, transcriber: transcriber) { errors.append($0.localizedDescription) }
-    expectEqual(denied.last?["status"] as? String, "not_understood", "识别出错也当成没听清，用户会听到请再说一次")
-    expectEqual(errors, [TranscribeError.notAllowed.localizedDescription], "出错原因交给日志，只有出错那一次")
+    expectEqual(denied.last?["status"] as? String, "not_understood", "a recognition error also counts as not understood, so the user is asked to say it again")
+    expectEqual(errors, [TranscribeError.notAllowed.localizedDescription], "the error reason goes to the log, only for the failed attempt")
 
     let still = try await navigator.updateLocation(origin, accuracy: 5)
-    expectEqual(still.last?["trip"] as? String, "L1", "没听清不影响当前行程")
+    expectEqual(still.last?["trip"] as? String, "L1", "speech that was not understood does not affect the current trip")
 
     var announcer = RouteAnnouncer()
     let phrases = denied.flatMap { announcer.handle($0) }.map(\.text)
-    check(phrases.count == 1 && !containsCJK(phrases[0]), "没听清的提示是一句英文：\(phrases)")
+    check(phrases.count == 1 && !containsCJK(phrases[0]), "the \"didn't catch that\" message is one English sentence: \(phrases)")
 
-    section("录音音量")
-    expectEqual(WAV.level(pcm16: Data(count: 3200)).peak, 0, "全是 0 的录音音量是 0")
+    section("Recording level")
+    expectEqual(WAV.level(pcm16: Data(count: 3200)).peak, 0, "an all-zero recording has level 0")
     var pcm = Data()
     for sample: Int16 in [16384, -16384, 16384, -16384] { pcm.appendLittleEndian(UInt16(bitPattern: sample)) }
     let level = WAV.level(pcm16: pcm)
-    check(abs(level.peak - 0.5) < 0.001 && abs(level.rms - 0.5) < 0.001, "半量程方波：峰值和均方根都是 50%：\(level)")
+    check(abs(level.peak - 0.5) < 0.001 && abs(level.rms - 0.5) < 0.001, "half-scale square wave: peak and RMS are both 50%: \(level)")
     var collector = AudioCollector()
     collector.start(["rate": 16000, "bits": 16, "ch": 1, "bytes": pcm.count])
     collector.append(pcm)
     let clip = collector.finish()
-    check(abs((clip?.peak ?? 0) - 0.5) < 0.001, "收完的录音带音量")
+    check(abs((clip?.peak ?? 0) - 0.5) < 0.001, "a finished recording includes its level")
 }

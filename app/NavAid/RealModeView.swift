@@ -3,12 +3,12 @@ import SwiftUI
 import UIKit
 
 /// The main screen: two large buttons to reconnect the ESP32 and record a destination.
-/// Settings, including Test Mode, are behind the gear icon.
+/// Settings are behind the gear icon.
 struct RealModeView: View {
     @ObservedObject private var bridge = Bridge.shared
     @ObservedObject private var ble = Bridge.shared.ble
     @AppStorage(Bridge.googleKeyKey) private var googleKey = ""
-    @State private var showSettings = SettingsView.opensAtLaunch
+    @State private var showSettings = false
     @State private var feedback = RealModeFeedback()
 
     var body: some View {
@@ -31,14 +31,10 @@ struct RealModeView: View {
             )
         }
         .padding()
-        .navigationTitle("Real Mode")
+        .navigationTitle("NavAid")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { SettingsButton(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings, onDismiss: {
-            // Settings may have been closed while Test Mode was open; always return to Real Mode.
-            bridge.enter(.real)
-            bridge.checkNavigation()
-        }) { SettingsView() }
+        .sheet(isPresented: $showSettings, onDismiss: { bridge.checkNavigation() }) { SettingsView() }
         .onAppear { bridge.checkNavigation() }
         .onChange(of: ble.isReady) { _, ready in feedback.connection(ready) }
         .onChange(of: bridge.recordingStatus) { old, new in feedback.recording(from: old, to: new) }

@@ -9,7 +9,7 @@ def run():
 
 
 def send_test_json(nav):
-    nav.send_json({"t": "demo", "message": "ESP32-S3 JSON 通知"})
+    nav.send_json({"t": "demo", "message": "ESP32-S3 JSON notification"})
 
 
 def send_test_pcm(nav):

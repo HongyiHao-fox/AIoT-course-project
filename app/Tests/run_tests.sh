@@ -13,10 +13,10 @@ PYTHON="${PYTHON:-python}"
 BUILD="$(mktemp -d)"
 trap 'rm -rf "$BUILD"' EXIT
 
-echo "1/4 生成步行轨迹（假的 Google 地点和路线）"
+echo "1/4 Generate the walk (fake Google place and route)"
 "$PYTHON" "$TESTS/walk_fixture.py" "$BUILD/walk.json"
 
-echo "2/4 编译 App 的导航、播报代码和测试"
+echo "2/4 Compile the app's navigation and speech code with the tests"
 swiftc -swift-version 5 -default-isolation MainActor \
     "$APP/NavigationCore.swift" "$APP/GoogleMaps.swift" "$APP/LocalNavigator.swift" \
     "$APP/RouteAnnouncer.swift" "$APP/SpeechQueue.swift" "$APP/ObstacleAlerter.swift" \
@@ -24,14 +24,11 @@ swiftc -swift-version 5 -default-isolation MainActor \
     "$APP/AudioRecognizer.swift" \
     "$TESTS"/*.swift -o "$BUILD/NavAidTests"
 
-echo "3/4 运行"
+echo "3/4 Run"
 mkdir -p "$BUILD/traces"
 "$BUILD/NavAidTests" "$BUILD/walk.json" "$BUILD/traces"
-grep -q 'testSpeech = "In 20 meters, turn left."' "$APP/TestModeView.swift" \
-    && echo "  ✓ 「路线语音」默认试听句是 In 20 meters, turn left." \
-    || { echo "  ✗ 「路线语音」默认试听句不对"; exit 1; }
 
-echo "4/4 把模拟的 BLE 轨迹交给 ESP32 固件代码回放（esp32_file/tests）"
+echo "4/4 Replay the simulated BLE traces through the ESP32 firmware code (esp32_file/tests)"
 mkdir -p "$TRACES"
 for trace in "$BUILD/traces"/*.jsonl; do
     gzip -nc "$trace" > "$TRACES/$(basename "$trace").gz"

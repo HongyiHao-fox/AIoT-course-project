@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// Bluetooth protocol shared with docs/ble_protocol.md and the ESP32 firmware.
+// Bluetooth protocol shared with the ESP32 firmware (esp32_file/firmware/navaid/ble.py).
 enum NavAidBLE {
     static let deviceName = "NavAid"
     static let serviceUUID = "ECA0D6CE-14EC-4EE6-8A95-332AFF8B42D4"
@@ -117,8 +117,6 @@ struct VideoFramer {
 
     private var frameID: UInt16?
     private var buffer = Data()
-    // Number of incomplete or discarded frames.
-    private(set) var dropped = 0
 
     mutating func append(_ packet: Data) -> Frame? {
         let bytes = [UInt8](packet)
@@ -128,15 +126,15 @@ struct VideoFramer {
         let total = Int(bytes[4]) | Int(bytes[5]) << 8
         let payload = bytes[Self.headerBytes...]
         guard total == Self.frameBytes, offset + payload.count <= total else {
-            discard()
+            reset()
             return nil
         }
         if offset == 0 {
-            discard()
+            reset()
             frameID = id
         } else if frameID != id || offset != buffer.count {
             // On missing or out-of-order packets, discard the partial frame and wait for the next frame's first packet.
-            discard()
+            reset()
             return nil
         }
         buffer.append(contentsOf: payload)
@@ -150,11 +148,6 @@ struct VideoFramer {
     mutating func reset() {
         frameID = nil
         buffer.removeAll()
-    }
-
-    private mutating func discard() {
-        if frameID != nil && !buffer.isEmpty { dropped += 1 }
-        reset()
     }
 }
 

@@ -2,8 +2,7 @@ import CoreML
 import Foundation
 import Vision
 
-nonisolated struct Obstacle: Identifiable, Sendable {
-    let id = UUID()
+nonisolated struct Obstacle: Sendable {
     let label: String
     let name: String
     let confidence: Float
@@ -46,11 +45,6 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
         25: ("umbrella", "Umbrella"), 28: ("suitcase", "Suitcase"), 56: ("chair", "Chair"), 58: ("potted plant", "Potted plant"),
     ]
 
-    struct Detection: Sendable {
-        let obstacles: [Obstacle]
-        let milliseconds: Double
-    }
-
     enum DetectorError: LocalizedError {
         case missingModel
         case badOutput
@@ -66,7 +60,7 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
     private let queue = DispatchQueue(label: "navaid.yolo")
     private var request: VNCoreMLRequest?
 
-    func detect(_ image: CGImage) async throws -> Detection {
+    func detect(_ image: CGImage) async throws -> [Obstacle] {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
@@ -78,18 +72,12 @@ nonisolated final class ObstacleDetector: @unchecked Sendable {
         }
     }
 
-    // Process live iPhone camera frames synchronously on the calling queue.
-    func detectNow(_ pixelBuffer: CVPixelBuffer) throws -> Detection {
-        try queue.sync { try run(VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])) }
-    }
-
-    private func run(_ handler: VNImageRequestHandler) throws -> Detection {
-        let start = Date()
+    private func run(_ handler: VNImageRequestHandler) throws -> [Obstacle] {
         let request = try loadRequest()
         try handler.perform([request])
         guard let output = (request.results?.first as? VNCoreMLFeatureValueObservation)?.featureValue.multiArrayValue
         else { throw DetectorError.badOutput }
-        return Detection(obstacles: Self.parse(output), milliseconds: Date().timeIntervalSince(start) * 1000)
+        return Self.parse(output)
     }
 
     private func loadRequest() throws -> VNCoreMLRequest {

@@ -3,7 +3,7 @@ import Foundation
 // Usage: NavAidTests <walk.json> [trace output directory]
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else {
-    print("用法：NavAidTests <walk.json> [轨迹输出目录]")
+    print("Usage: NavAidTests <walk.json> [trace output folder]")
     exit(2)
 }
 let fixture = try WalkFixture(url: URL(fileURLWithPath: arguments[1]))
@@ -16,7 +16,7 @@ alerterTests()
 speechTests(traces: traces)
 await languageTests(fixture: fixture, spoken: spokenTexts)
 
-print("\n通过 \(passed) 项，失败 \(failures.count) 项")
+print("\n\(passed) passed, \(failures.count) failed")
 if !failures.isEmpty {
     for failure in failures { print("  ✗ \(failure)") }
     exit(1)

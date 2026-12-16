@@ -54,7 +54,7 @@ class SpeakerStream:
             if self.remaining:
                 limit = self.cuts.get(self.clip_id)
                 if limit is not None and self.taken >= limit:
-                    print("语音 #{} 被手机停发，丢弃已收的 {} 字节".format(self.clip_id, self.taken))
+                    print("Phone stopped sending speech #{}, dropped the {} bytes received".format(self.clip_id, self.taken))
                     self._end_clip()
                     continue
             if pos >= len(data):
@@ -101,7 +101,7 @@ class SpeakerStream:
                 self.pcm = bytearray(size)
             except MemoryError:
                 # Skip payloads by their known length so NVSP bytes inside PCM are not mistaken for a header.
-                print("内存不足，丢弃语音 #{}（{} 字节）".format(self.clip_id, size))
+                print("Out of memory, dropped speech #{} ({} bytes)".format(self.clip_id, size))
         return clips
 
     def _end_clip(self):
@@ -141,4 +141,4 @@ def verify_parser():
             clips.extend(parser.feed(stream[offset:offset + step]))
         assert clips == [(10, 8000, first)]
         assert not parser.busy() and not parser.cuts
-    print("SPEAKER 流解析测试通过")
+    print("SPEAKER stream parser test passed")

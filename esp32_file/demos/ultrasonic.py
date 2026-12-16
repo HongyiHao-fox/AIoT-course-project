@@ -16,9 +16,9 @@ def run(rounds=10, pin_pairs=PIN_PAIRS):
     for index in range(rounds):
         results = []
         for number, (trig, echo) in enumerate(sensors, 1):
-            results.append("{}号 {}".format(number, measure(trig, echo)))
+            results.append("#{} {}".format(number, measure(trig, echo)))
             time.sleep_ms(MIN_INTERVAL_MS)
-        print("第 {} 轮  {}".format(index + 1, "  |  ".join(results)))
+        print("Round {}  {}".format(index + 1, "  |  ".join(results)))
 
 
 if __name__ == "__main__":

@@ -25,14 +25,14 @@ def play_tones():
                 struct.pack_into("<h", block, 2 * i, sample)
             for _ in range(25):
                 if output.write(block) != len(block):
-                    raise OSError("I2S 测试音写入不完整")
+                    raise OSError("I2S test tone was not fully written")
             time.sleep_ms(_drain_ms(rate, 1))
     finally:
         output.deinit()
 
 
 def run(path=PATH):
-    print("板端纯音：先低音 500 Hz，再高音 1000 Hz")
+    print("Board tones: 500 Hz (low) first, then 1000 Hz (high)")
     play_tones()
     time.sleep_ms(500)
     digest = hashlib.sha256()
@@ -45,13 +45,13 @@ def run(path=PATH):
     actual = binascii.hexlify(digest.digest()).decode()
     print("SHA-256:", actual)
     if actual != EXPECTED_SHA256:
-        print("文件与电脑上的 8 kHz 对照文件不同，请用 Thonny 的文件面板重新上传。")
+        print("This file differs from the 8 kHz reference file on the computer. Upload it again with Thonny's file panel.")
         return
 
-    print("A - 本地 WAV 播放")
+    print("A - Local WAV playback")
     play_wav(path)
     time.sleep_ms(1000)
-    print("B - 同一段录音，使用 App 语音播放器")
+    print("B - The same recording through the app speech player")
     stream = SpeakerStream()
     speaker = RouteSpeaker()
     try:
@@ -61,7 +61,7 @@ def run(path=PATH):
             while size:
                 chunk = wav.read(min(size, 512))
                 if not chunk:
-                    raise OSError("WAV 数据不完整")
+                    raise OSError("Incomplete WAV data")
                 stream.incoming.extend(chunk)
                 speaker.poll(stream, recording=True)
                 size -= len(chunk)

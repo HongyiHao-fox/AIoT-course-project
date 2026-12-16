@@ -33,7 +33,7 @@ def _set_s3_pcm_order():
         started = time.ticks_ms()
         while mem32[_S3_I2S1_TX_CONF] & _TX_UPDATE:
             if time.ticks_diff(time.ticks_ms(), started) >= 20:
-                raise OSError("I2S1 TX 格式更新超时")
+                raise OSError("I2S1 TX format update timed out")
 
 
 def _open_output(rate, channels):
@@ -90,7 +90,7 @@ class RouteSpeaker:
         kept = []
         for clip in self.queue:
             if clip[3] == VISUAL:
-                print("丢弃视觉提醒 #{}（被打断）".format(clip[0]))
+                print("Dropped visual alert #{} (interrupted)".format(clip[0]))
                 self._event(clip[0], "drop")
             else:
                 kept.append(clip)
@@ -118,7 +118,7 @@ class RouteSpeaker:
             try:
                 self._play_step(clip)
             except (OSError, ValueError, MemoryError) as error:
-                print("播放语音 #{} 失败".format(clip[0]), error)
+                print("Failed to play speech #{}".format(clip[0]), error)
                 self.pause()
                 self.queue.pop(0)
                 self._event(clip[0], "drop")
@@ -126,11 +126,11 @@ class RouteSpeaker:
 
     def _add(self, stream, clip_id, rate, pcm):
         if clip_id in stream.cancelled:
-            print("语音 #{} 已被手机取消".format(clip_id))
+            print("Speech #{} cancelled by the phone".format(clip_id))
             self._event(clip_id, "drop")
             return
         kind = clip_id >> 14 if stream.version >= 2 else 0
-        print("收到语音 #{}，{} 字节，约 {:.1f} 秒".format(clip_id, len(pcm), len(pcm) / (2 * rate)))
+        print("Received speech #{}, {} bytes, about {:.1f} s".format(clip_id, len(pcm), len(pcm) / (2 * rate)))
         clip = [clip_id, rate, pcm, kind, time.ticks_ms()]
         if kind != VISUAL:
             for index, queued in enumerate(self.queue):
@@ -141,9 +141,9 @@ class RouteSpeaker:
 
     def _stale(self, stream, clip, started, now):
         if clip[0] in stream.cancelled:
-            return "手机取消"
+            return "cancelled by the phone"
         if clip[3] == VISUAL and not started and time.ticks_diff(now, clip[4]) > VISUAL_MAX_WAIT_MS:
-            return "等太久"
+            return "waited too long"
         return None
 
     def _discard(self, stream):
@@ -160,7 +160,7 @@ class RouteSpeaker:
                 kept = self.queue[:index]
             if started:
                 self.pause()
-            print("丢弃语音 #{}（{}）".format(clip[0], reason))
+            print("Dropped speech #{} ({})".format(clip[0], reason))
             self._event(clip[0], "drop")
         if kept is not None:
             self.queue = kept
@@ -177,19 +177,19 @@ class RouteSpeaker:
             if time.ticks_diff(time.ticks_ms(), self.drain_until) >= 0:
                 self.pause()
                 self.queue.pop(0)
-                print("播放完成 #{}".format(clip_id))
+                print("Finished speech #{}".format(clip_id))
                 self._event(clip_id, "done")
             return
         if self.output is None:
             self.output = _open_output(rate, 1)
             self.playing = clip_id
-            print("开始播放 #{}".format(clip_id))
+            print("Playing speech #{}".format(clip_id))
             self._event(clip_id, "play")
         size = min(1024, (rate // 50) * 2)
         block = memoryview(pcm)[self.offset:self.offset + size]
         written = self.output.write(block)
         if not written or written % 2 or written > len(block):
-            raise OSError("I2S 写入失败")
+            raise OSError("I2S write failed")
         self.offset += written
         if self.offset == len(pcm):
             self.drain_until = time.ticks_add(time.ticks_ms(), _drain_ms(rate, 1))

@@ -62,29 +62,29 @@ def events():
                     "lng": round(point[1], 7), "acc": acc, "age": age, "label": label})
         clock[0] += 2
 
-    gps(ORIGIN, "起点，还没有目的地")
-    out.append({"t": 1.0, "kind": "dest", "text": "Take me to Butler Library", "label": "设置目的地"})
+    gps(ORIGIN, "Start, no destination yet")
+    out.append({"t": 1.0, "kind": "dest", "text": "Take me to Butler Library", "label": "Set destination"})
     for k in range(1, 31):
-        gps(offset(ORIGIN, north=2.8 * k), "直行" if k != 29 else "接近第一个路口（剩 19 米）")
+        gps(offset(ORIGIN, north=2.8 * k), "Walking straight" if k != 29 else "Near the first corner (19 m left)")
     for _ in range(4):
-        gps(offset(ORIGIN, north=84.0), "原地停留")
-    gps(offset(ORIGIN, north=40, east=60), "精度不足（±120 米）", acc=120)
-    gps(offset(ORIGIN, north=84.0), "过旧（30 秒前）", age=30)
+        gps(offset(ORIGIN, north=84.0), "Standing still")
+    gps(offset(ORIGIN, north=40, east=60), "Poor accuracy (±120 m)", acc=120)
+    gps(offset(ORIGIN, north=84.0), "Too old (30 s ago)", age=30)
     out.append({"t": round(clock[0], 1), "kind": "gps", "lat": 0.0, "lng": 0.0, "acc": 5, "age": 0,
-                "label": "无效坐标 0,0"})
+                "label": "Invalid coordinates 0,0"})
     clock[0] += 2
     for north in (86.8, 89.6, 92.4, 95.2, 98.0):
-        gps(offset(ORIGIN, north=north), "直行")
-    gps(offset(CORNER_1, north=1.5, east=0.5), "路口附近漂移")
-    gps(offset(CORNER_1, north=-1.0, east=-1.5), "转过第一个路口")
-    gps(offset(CORNER_1, north=1.5, east=0.5), "漂移回路口另一侧")
+        gps(offset(ORIGIN, north=north), "Walking straight")
+    gps(offset(CORNER_1, north=1.5, east=0.5), "GPS drift near the first corner")
+    gps(offset(CORNER_1, north=-1.0, east=-1.5), "Past the first corner")
+    gps(offset(CORNER_1, north=1.5, east=0.5), "GPS drift back across the corner")
     for k in range(2, 29):
-        gps(offset(CORNER_1, east=-2.8 * k), "沿第二段走" if k != 22 else "接近第二个路口（剩 18 米）")
-    gps(offset(CORNER_2, north=1.0, east=0.5), "第二个路口附近漂移")
+        gps(offset(CORNER_1, east=-2.8 * k), "Walking the second leg" if k != 22 else "Near the second corner (18 m left)")
+    gps(offset(CORNER_2, north=1.0, east=0.5), "GPS drift near the second corner")
     for k in range(1, 18):
-        gps(offset(CORNER_2, north=-2.8 * k), "沿第三段走" if k != 17 else "到达（离终点 12 米）")
-    gps(offset(CORNER_2, north=-50, east=-3), "到达后继续走")
-    gps(offset(CORNER_2, north=-40, east=6), "到达后继续走")
+        gps(offset(CORNER_2, north=-2.8 * k), "Walking the third leg" if k != 17 else "Arrived (12 m from the destination)")
+    gps(offset(CORNER_2, north=-50, east=-3), "Still walking after arrival")
+    gps(offset(CORNER_2, north=-40, east=6), "Still walking after arrival")
     return sorted(out, key=lambda e: e["t"])
 
 
@@ -104,7 +104,7 @@ def mark_usable(timeline):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="生成步行测试轨迹（假的 Google 地点和路线）")
+    parser = argparse.ArgumentParser(description="Generate the walking test (fake Google place and route)")
     parser.add_argument("output")
     args = parser.parse_args()
     fixture = {"place": PLACE, "route": ROUTE, "events": mark_usable(events())}
