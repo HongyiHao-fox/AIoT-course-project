@@ -11,7 +11,7 @@ func check(_ condition: Bool, _ message: String, line: Int = #line) {
     if condition {
         passed += 1
     } else {
-        failures.append("第 \(line) 行：\(message)")
+        failures.append("line \(line): \(message)")
         print("  ✗ \(message)")
     }
 }
@@ -20,8 +20,8 @@ func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, li
     if actual == expected {
         passed += 1
     } else {
-        failures.append("第 \(line) 行：\(message)")
-        print("  ✗ \(message)\n      期望：\(expected)\n      实际：\(actual)")
+        failures.append("line \(line): \(message)")
+        print("  ✗ \(message)\n      expected: \(expected)\n      actual: \(actual)")
     }
 }
 

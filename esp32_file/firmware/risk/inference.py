@@ -6,7 +6,7 @@ import math
 from risk.physics_features import calculate_physics
 from risk.rules import classify_scene
 
-LEVELS = {-1: "未知", 0: "轻微", 1: "中等", 2: "紧急"}
+LEVELS = {-1: "unknown", 0: "minor", 1: "moderate", 2: "emergency"}
 MAX_AGE_MS = 250
 MODEL_WEIGHTS_PATH = "/risk/dual_radar_f32.bin"
 
@@ -27,10 +27,10 @@ def load_layers(path):
             size = (inputs + 1) * outputs * 4
             data = source.read(size)
             if len(data) != size:
-                raise ValueError("模型权重不完整")
+                raise ValueError("Incomplete model weights")
             layers.append((array("f", data), inputs, outputs))
         if source.read(1):
-            raise ValueError("模型权重大小与 RadarNet 不符")
+            raise ValueError("Model weight size does not match RadarNet")
     return layers
 
 

@@ -35,15 +35,15 @@ def _print_received(message):
         try:
             print_navigation(message)
         except (AttributeError, KeyError, TypeError) as error:
-            print("收到的导航 JSON 字段无效", error)
+            print("Invalid field in the received navigation JSON", error)
     else:
-        print("收到 BLE JSON", message)
+        print("Received BLE JSON", message)
 
 
 class NavAidBLE:
     def __init__(self, *, rx_limit=RX_LIMIT):
         if rx_limit <= 0:
-            raise ValueError("rx_limit 必须大于 0")
+            raise ValueError("rx_limit must be greater than 0")
 
         import bluetooth
 
@@ -97,12 +97,12 @@ class NavAidBLE:
         try:
             conn = self.conn
             if conn is not None:
-                print("正在断开 BLE 连接")
+                print("Disconnecting BLE")
                 if self.ble.gap_disconnect(conn):
                     started = time.ticks_ms()
                     while self.conn == conn:
                         if time.ticks_diff(time.ticks_ms(), started) >= DISCONNECT_TIMEOUT_MS:
-                            print("BLE 断连事件等待超时")
+                            print("Timed out waiting for the BLE disconnect event")
                             break
                         time.sleep_ms(10)
         finally:
@@ -110,12 +110,12 @@ class NavAidBLE:
             self.conn = None
             self.rx_line = bytearray()
             self.speech = None
-            print("正在关闭 BLE 协议栈")
+            print("Shutting down the BLE stack")
             self.ble.active(False)
 
     def _advertise(self):
         self.ble.gap_advertise(100_000, adv_data=self.adv)
-        print("NavAid 正在广播，请打开 iPhone App")
+        print("NavAid is advertising. Open the iPhone app")
 
     def _irq(self, event, data):
         if self.closing:
@@ -130,7 +130,7 @@ class NavAidBLE:
             self.record_pending = False
             self.mtu = 23
             self.rx_line = bytearray()
-            print("iPhone 已连接")
+            print("iPhone connected")
 
         elif event == IRQ_DISCONNECT and data[0] == self.conn:
             self.conn = None
@@ -144,7 +144,7 @@ class NavAidBLE:
 
         elif event == IRQ_MTU_EXCHANGED and data[0] == self.conn:
             self.mtu = data[1]
-            print("协商后的 MTU:", self.mtu)
+            print("Negotiated MTU:", self.mtu)
 
         elif event == IRQ_WRITE:
             conn, handle = data
@@ -161,7 +161,7 @@ class NavAidBLE:
                 if len(self.rx_line) + len(part) <= self.rx_limit:
                     self.rx_line.extend(part)
                 else:
-                    print("RX 单条消息超过", self.rx_limit, "字节，跳过该行")
+                    print("RX message is longer than", self.rx_limit, "bytes, skipping the line")
                     self.rx_line = None
 
             if index < len(parts) - 1:
@@ -171,7 +171,7 @@ class NavAidBLE:
                     try:
                         message = json.loads(bytes(line).decode("utf-8"))
                     except ValueError:
-                        print("RX 收到无效的 UTF-8 JSON")
+                        print("RX received invalid UTF-8 JSON")
                         continue
                     self._dispatch(message)
 
@@ -181,7 +181,7 @@ class NavAidBLE:
         speech = self.speech
         if kind == "hello":
             version = message.get("v")
-            print("收到 BLE 握手，App 协议版本", version)
+            print("Received the BLE hello, app protocol version", version)
             if speech is not None:
                 speech.version = version if isinstance(version, int) else 1
             self.hello_pending = True
@@ -204,7 +204,7 @@ class NavAidBLE:
     def _notify(self, handle, data, session):
         conn = self.conn
         if conn is None or self.session != session:
-            raise OSError("BLE 连接已断开或已更换")
+            raise OSError("BLE connection was lost or replaced")
         self.ble.gatts_notify(conn, handle, data)
 
     def _send(self, handle, payload, session, alignment=1):
@@ -245,7 +245,7 @@ class NavAidBLE:
     def send_pcm(self, pcm, session=None):
         # Each 16-bit sample uses two bytes; send PCM as-is without a newline.
         if len(pcm) % 2:
-            raise ValueError("PCM 缺少半个 16 位样本")
+            raise ValueError("PCM ends in the middle of a 16-bit sample")
         self._send(self.audio, pcm, session, alignment=2)
 
     def send_video_chunk(self, frame, frame_id, offset, session):

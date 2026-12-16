@@ -63,15 +63,15 @@ def test_serial_log_shows_app_route_number_and_legacy_route_details(nav, capsys)
     nav._receive(b'{"status":"ok","route":{"distance_m":120,"steps":[]}}\n')
     output = capsys.readouterr().out
     assert "Library" in output and "Turn left" in output
-    assert "步行总距离 120 米" in output
-    assert "字段无效" not in output
+    assert "Total walking distance 120 m" in output
+    assert "Invalid field" not in output
 
 
 def test_app_nav_message_is_not_printed_as_an_old_cloud_result(capsys):
     _print_received({"t": "nav", "status": "ok", "trip": "L1", "route": 1, "step": 0, "now": "Head south"})
-    assert "字段无效" not in capsys.readouterr().out
+    assert "Invalid field" not in capsys.readouterr().out
     _print_received({"status": "ok", "route": {"distance_m": 120, "steps": []}})
-    assert "步行总距离 120 米" in capsys.readouterr().out
+    assert "Total walking distance 120 m" in capsys.readouterr().out
 
 
 def test_speech_commands_without_a_connection_are_ignored(nav):
@@ -103,7 +103,7 @@ def test_report_emergency_changes_and_one_event_per_loop(nav):
 
 def test_report_retries_hello_after_a_send_error(nav):
     def broken(message, session=None):
-        raise OSError("BLE 连接已断开或已更换")
+        raise OSError("BLE connection was lost or replaced")
 
     nav.send_json = broken
     nav._receive(b'{"t":"hello","v":2}\n')
@@ -185,12 +185,12 @@ def test_button_press_still_records_and_sends_no_reply(nav):
 def test_record_without_a_connection_does_not_start(nav, capsys):
     nav.conn = None
     assert not nav_main._want_recording(nav, True, False, False)
-    assert "请先用手机连接" in capsys.readouterr().out
+    assert "Connect the phone" in capsys.readouterr().out
 
 
 def test_record_reply_that_cannot_be_sent_does_not_upload(nav, monkeypatch):
     def broken(message, session=None):
-        raise OSError("BLE 连接已断开或已更换")
+        raise OSError("BLE connection was lost or replaced")
 
     nav.send_json = broken
     nav._receive(b'{"t":"record"}\n')
@@ -198,7 +198,7 @@ def test_record_reply_that_cannot_be_sent_does_not_upload(nav, monkeypatch):
 
     def ready(path, *, on_ready, **kwargs):
         on_ready()
-        pytest.fail("失去连接后不应继续录音")
+        pytest.fail("Recording must not continue after the connection is lost")
 
     monkeypatch.setattr(nav_main, "record_wav", ready)
     with pytest.raises(OSError):

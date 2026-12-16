@@ -23,7 +23,7 @@ ULTRASONIC_INTERVAL_MS = 500  # BLE continues reporting one sensor every 500 ms,
 VIDEO_CHUNKS_PER_LOOP = 2
 DISTANCE_TX_GUARD_MS = 30  # Stop submitting video packets before a range update is due so the BLE transmit queue can drain.
 EMERGENCY_WAV_PATH = "/emergency_warning.wav"
-NEAR_CM = 30
+NEAR_CM = 50
 CAUTION_CM = 80
 
 
@@ -32,14 +32,14 @@ def _measure_distance(sensor_id, pins):
         distance, _ = read_distance_cm(*pins)
         return distance
     except OSError as error:
-        print("超声波读取失败", sensor_id, error)
+        print("Ultrasonic read failed", sensor_id, error)
         return None
 
 
 def _send_recording(nav, request_id, session, should_stop):
     pcm_bytes = RATE * RECORD_SECONDS * 2
     if os.stat(WAV_PATH)[6] != 44 + pcm_bytes:
-        raise OSError("录音文件长度不符")
+        raise OSError("Unexpected recording file length")
     with open(WAV_PATH, "rb") as wav:
         wav.seek(44)          # Fixed PCM WAV header written by record_wav().
         nav.send_json({
@@ -50,12 +50,12 @@ def _send_recording(nav, request_id, session, should_stop):
         while remaining and not should_stop():
             chunk = wav.read(min(1024, remaining))
             if not chunk:
-                raise OSError("录音文件不完整")
+                raise OSError("Incomplete recording file")
             nav.send_pcm(chunk, session=session)
             remaining -= len(chunk)
         if not should_stop():
             nav.send_json({"t": "audio_end", "id": request_id}, session=session)
-            print("录音已发给手机，等待返回路线")
+            print("Recording sent to the phone, waiting for the route")
 
 
 def _record_and_send(nav, request_id, session, source, recording_interrupted, should_stop):
@@ -63,7 +63,7 @@ def _record_and_send(nav, request_id, session, source, recording_interrupted, sh
         if source == "app":
             nav.send_json({"t": "record", "state": "start", "seconds": RECORD_SECONDS},
                           session=session)
-        print("开始录音，请说出目的地")
+        print("Recording started. Say your destination")
 
     record_wav(WAV_PATH, seconds=RECORD_SECONDS, channel=MIC_CHANNEL,
                should_stop=recording_interrupted, on_ready=on_ready)
@@ -83,7 +83,7 @@ def _want_recording(nav, pressed, audio_running, emergency_busy):
             _send_record_state(nav, "busy")
         return False
     if nav.conn is None:
-        print("请先用手机连接 NavAid")
+        print("Connect the phone to NavAid first")
         return False
     return "app" if requested else "button"
 
@@ -94,7 +94,7 @@ def _send_record_state(nav, state):
         nav.send_json(message, session=nav.session)
         return True
     except OSError as error:
-        print("录音回复 BLE 发送失败", error)
+        print("Failed to send the recording reply over BLE", error)
         return False
 
 
@@ -116,7 +116,7 @@ def _report_to_phone(nav, speaker, emergency_on, reported):
             clip_id, state = speaker.events.pop(0)
             nav.send_json({"t": "speech", "id": clip_id, "state": state}, session=nav.session)
     except OSError as error:
-        print("语音状态 BLE 发送失败", error)
+        print("Failed to send the speech status over BLE", error)
     return reported
 
 
@@ -154,7 +154,7 @@ def main():
         try:
             _record_and_send(nav, request_id, session, source, recording_interrupted, should_stop)
         except Exception as error:
-            print("录音或 BLE 发送失败", error)
+            print("Recording or BLE sending failed", error)
         finally:
             audio_running = False
 
@@ -165,11 +165,11 @@ def main():
         report_index = 0
         try:
             risk_model = load_layers(MODEL_WEIGHTS_PATH)
-            print("危险等级模型已加载", MODEL_WEIGHTS_PATH)
+            print("Risk model loaded", MODEL_WEIGHTS_PATH)
         except (OSError, ValueError, MemoryError) as error:
             risk_model = None
-            print("权重加载失败，使用雷达物理规则和超声波判定", error)
-        print("LD2451 已启动，连接 NavAid 后自动发送画面，按键可录音")
+            print("Failed to load the weights, using the radar physics rules and ultrasonic readings", error)
+        print("LD2451 started. Video starts when a phone connects to NavAid; press the button to record")
         raw = stable = button.value()
         changed_at = last_radar_log = time.ticks_ms()
         last_distance = last_sample = changed_at
@@ -190,7 +190,7 @@ def main():
                         break
                 radar_received = time.ticks_ms()
                 if time.ticks_diff(now, last_radar_log) >= 1000:
-                    print("LD2451 目标数", report["target_count"], "靠近报警", report["alarm"])
+                    print("LD2451 targets", report["target_count"], "approach alarm", report["alarm"])
                     last_radar_log = now
 
             if time.ticks_diff(now, last_sample) >= MIN_INTERVAL_MS:
@@ -210,7 +210,7 @@ def main():
                 cancel_recording = True
                 speaker.interrupt()                  # After the hazard clears, replay interrupted route speech from its beginning and discard visual alerts.
                 video.close()
-                print("紧急危险，雷达等级", radar_level, "超声波 cm", ultrasonic_readings)
+                print("Emergency, radar level", radar_level, "ultrasonic cm", ultrasonic_readings)
                 emergency_playback = wav_playback(EMERGENCY_WAV_PATH)
             emergency_latched = urgent
             if emergency_playback is not None:
@@ -220,7 +220,7 @@ def main():
                     emergency_playback = None
                 except (OSError, ValueError, MemoryError) as error:
                     emergency_playback = None
-                    print("危险提示播放失败", EMERGENCY_WAV_PATH, error)
+                    print("Failed to play the emergency sound", EMERGENCY_WAV_PATH, error)
             emergency_busy = urgent or emergency_playback is not None
 
             value = button.value()
@@ -245,7 +245,7 @@ def main():
                     audio_running = False
                     if not isinstance(error, Exception):
                         raise
-                    print("无法启动录音", error)
+                    print("Could not start recording", error)
 
             distance_due_in = ULTRASONIC_INTERVAL_MS - time.ticks_diff(now, last_distance)
             if distance_due_in <= 0:
@@ -255,7 +255,7 @@ def main():
                         nav.send_json({"t": "ultrasonic", "id": report_index + 1,
                                        "cm": ultrasonic_readings[report_index]}, session=nav.session)
                     except OSError as error:
-                        print("超声波 BLE 发送失败", report_index + 1, error)
+                        print("Failed to send the ultrasonic reading over BLE", report_index + 1, error)
                     report_index = 1 - report_index
 
             # The first write pauses video; parsing, queueing, and playback of complete clips happen in the main loop.
@@ -273,13 +273,13 @@ def main():
                     if video.poll():
                         sent_frames += 1
                         if sent_frames == 1 or sent_frames % 10 == 0:
-                            print("已向 BLE 提交完整视频帧数", sent_frames)
+                            print("Full video frames submitted to BLE:", sent_frames)
                         break
                     if nav.conn is None or video.retry_at is not None:
                         break
             time.sleep_ms(CHUNK_DELAY_MS)
     except KeyboardInterrupt:
-        print("已收到 Ctrl+C，正在退出 main()")
+        print("Ctrl+C received, leaving main()")
         raise
     finally:
         stopping = True
@@ -289,16 +289,16 @@ def main():
             speaker.close()
             while audio_running:
                 time.sleep_ms(20)
-            print("正在关闭摄像头")
+            print("Closing the camera")
             video.close()
         finally:
             try:
                 if uart is not None:
-                    print("正在关闭雷达 UART")
+                    print("Closing the radar UART")
                     uart.deinit()
             finally:
                 nav.close()
-        print("main() 外设清理完成")
+        print("main() finished cleaning up peripherals")
 
 
 if __name__ == "__main__":

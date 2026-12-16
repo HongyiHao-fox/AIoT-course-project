@@ -19,22 +19,22 @@ def verify_parser():
             "speed_kmh": 18, "snr": 85,
         }],
     }]
-    print("LD2451 分段解析通过")
+    print("LD2451 fragmented parsing passed")
 
 
 def print_report(report):
     if not report["target_count"]:
-        print("当前无目标")
+        print("No targets")
         return
-    print("目标数量", report["target_count"], "靠近报警", report["alarm"])
+    print("Targets", report["target_count"], "approach alarm", report["alarm"])
     for index, target in enumerate(report["targets"], 1):
-        direction = "靠近" if target["approaching"] else "远离"
-        print("目标{} 角度={}° 距离={}m 方向={} 速度={}km/h SNR={}".format(
+        direction = "approaching" if target["approaching"] else "moving away"
+        print("Target {} angle={}° distance={}m direction={} speed={}km/h SNR={}".format(
             index, target["angle_deg"], target["distance_m"], direction,
             target["speed_kmh"], target["snr"],
         ))
 
 
 def run(rx_pin=18, tx_pin=17):
-    print("等待 LD2451 上报，按 Ctrl+C 停止")
+    print("Waiting for LD2451 reports. Press Ctrl+C to stop")
     lidar.monitor(print_report, rx_pin=rx_pin, tx_pin=tx_pin)

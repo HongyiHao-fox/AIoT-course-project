@@ -39,13 +39,13 @@ def configure_camera(camera):
         flash_led=0,
     )
     if not camera.init():
-        raise OSError("摄像头初始化失败")
+        raise OSError("Camera initialization failed")
 
 
 def _read_frame(camera):
     frame = camera.capture()
     if not frame or len(frame) != FRAME_BYTES:
-        raise OSError("摄像头未返回完整的 RGB565 帧")
+        raise OSError("Camera did not return a full RGB565 frame")
     return frame
 
 
@@ -112,7 +112,7 @@ class BLEVideoStream:
                 self.retries += 1
                 self.retry_at = time.ticks_add(now, 50)
             else:
-                print("摄像头或 BLE 暂不可用，稍后重新采集", error)
+                print("Camera or BLE unavailable, will capture again shortly", error)
                 self.close()
                 self.retry_at = time.ticks_add(now, 1000)
             return False

@@ -24,15 +24,15 @@ func frameAt(_ rig: VoiceRig, _ time: Double, _ sightings: [Sighting]) -> String
 }
 
 func speechTests(traces: URL?) {
-    section("场景 3：视觉提醒和转弯同时触发 → 先转弯；随后紧急告警打断，解除后不补过期的视觉提醒")
+    section("Scenario 3: a visual alert and a turn at the same time → the turn comes first; an emergency then interrupts, and the expired visual alert is not replayed")
     let rig = VoiceRig()
     startTrip(rig)
     rig.run(until: 19)
     _ = frameAt(rig, 19.0, [bike(0.5)])
     let alert = frameAt(rig, 20.0, [bike(0.5)])
-    expectEqual(alert, "Bicycle ahead.", "20 秒：自行车确认（先到）")
+    expectEqual(alert, "Bicycle ahead.", "20 s: bicycle confirmed (first)")
     let turn = rig.center.handle(navMessage("T1", step: 1, now: "Turn left onto Broadway", inM: 120, left: 180))
-    expectEqual(turn, ["Turn left onto Broadway."], "20 秒：同时进入转弯步骤（后到）")
+    expectEqual(turn, ["Turn left onto Broadway."], "20 s: enters the turn step at the same time (second)")
     rig.run(until: 22.5)
     rig.link.boardEvent(at: 22.5, ["op": "emergency", "on": true])
     rig.run(until: 22.55)
@@ -45,21 +45,21 @@ func speechTests(traces: URL?) {
     let sent = rig.sentTexts
     let turnIndex = sent.firstIndex(of: "Turn left onto Broadway.")
     let bikeIndex = sent.firstIndex(of: "Bicycle ahead.")
-    check(turnIndex != nil && bikeIndex != nil && turnIndex! < bikeIndex!, "发给 ESP32：转弯在前，自行车在后（\(sent)）")
-    expectEqual(rig.phoneStopped.first?.text, "Bicycle ahead.", "iPhone：正在说的视觉提醒给转弯让路")
+    check(turnIndex != nil && bikeIndex != nil && turnIndex! < bikeIndex!, "sent to the ESP32: the turn first, then the bicycle (\(sent))")
+    expectEqual(rig.phoneStopped.first?.text, "Bicycle ahead.", "iPhone: the visual alert being spoken makes way for the turn")
     let phoneAfter20 = rig.phoneSaid.filter { $0.time >= 20 }.map(\.text)
     expectEqual(Array(phoneAfter20.prefix(3)), ["Bicycle ahead.", "Turn left onto Broadway.", "Bicycle ahead."],
-                "iPhone：视觉提醒被打断 → 转弯 → 还有效的视觉提醒")
-    check(rig.phoneStopped.contains { $0.text == "Bicycle ahead." && $0.time >= 22.5 }, "iPhone：紧急告警时停下视觉提醒")
-    check(!rig.phoneSaid.contains { $0.time > 22.5 && $0.text == "Bicycle ahead." }, "iPhone：告警解除后不补视觉提醒")
+                "iPhone: visual alert interrupted → turn → visual alert that is still valid")
+    check(rig.phoneStopped.contains { $0.text == "Bicycle ahead." && $0.time >= 22.5 }, "iPhone: the visual alert stops during an emergency")
+    check(!rig.phoneSaid.contains { $0.time > 22.5 && $0.text == "Bicycle ahead." }, "iPhone: the visual alert is not replayed after the emergency")
 
     let bikeID = rig.link.clipsStarted.first { $0.text == "Bicycle ahead." }?.id
-    check(bikeID.map { !rig.link.fullySent($0) } == true, "自行车提醒 22.8 秒过期时还没发完：最后一包没发，ESP32 不会播")
+    check(bikeID.map { !rig.link.fullySent($0) } == true, "the bicycle alert expires at 22.8 s before it is fully sent: the last packet is not sent, so the ESP32 does not play it")
 
-    section("场景 3（续）：视觉提醒正在发送时来了转弯 → 停发半句，ESP32 按截断位置丢掉，转弯照常解析播放；汽车提醒还没过期，转弯之后说")
+    section("Scenario 3 (continued): a turn arrives while a visual alert is being sent → sending stops, the ESP32 drops the cut clip and plays the turn normally; the car alert is still valid and comes after the turn")
     _ = frameAt(rig, 39.0, [thing("car", x: 0.5, width: 0.4)])
     let car = frameAt(rig, 40.0, [thing("car", x: 0.5, width: 0.4)])
-    expectEqual(car, "Car ahead.", "40 秒：汽车确认（画面 39.8 秒收齐，42.8 秒过期）")
+    expectEqual(car, "Car ahead.", "40 s: car confirmed (frame complete at 39.8 s, expires at 42.8 s)")
     rig.run(until: 40.5)
     _ = rig.center.handle(navMessage("T1", step: 2, now: "Turn right", inM: 90, left: 90))
     rig.run(until: 43.0)
@@ -67,13 +67,13 @@ func speechTests(traces: URL?) {
     rig.run(until: 60)
     let cut = rig.link.commands.first { $0["t"] as? String == "speech_cancel" && $0["sent"] != nil }
     let cutBytes = cut?["sent"] as? Int ?? 0
-    check(cutBytes > SpeakerStream.headerBytes, "停发汽车提醒：告诉 ESP32 只发了 \(cutBytes) 字节")
+    check(cutBytes > SpeakerStream.headerBytes, "stops sending the car alert: tells the ESP32 only \(cutBytes) bytes were sent")
     let afterTurn = rig.sentTexts.drop { $0 != "Turn right." }
-    expectEqual(Array(afterTurn.prefix(2)), ["Turn right.", "Car ahead."], "转弯发完后，还有效的汽车提醒重新发送")
+    expectEqual(Array(afterTurn.prefix(2)), ["Turn right.", "Car ahead."], "the car alert is still valid and is sent again after the turn")
     let carID = rig.link.clipsStarted.last { $0.text == "Car ahead." }?.id ?? 0
-    check(rig.link.fullySent(carID), "重新发送的汽车提醒在 42.8 秒前发完")
+    check(rig.link.fullySent(carID), "the resent car alert is fully sent before 42.8 s")
     check(!rig.link.commands.contains { ($0["ids"] as? [Int])?.contains(Int(carID)) == true },
-          "43 秒 GPS 更新时汽车提醒已经在 ESP32 上：只是到了时间，不取消（开始播的要播完）")
+          "at the 43 s GPS update the car alert is already on the ESP32: reaching its time limit does not cancel it (it finishes playing)")
     rig.link.writeTrace("priority_emergency", expect: [
         "heard": [
             "Route to Butler Library: 300 meters, about 4 minutes.", "Head north on Broadway.",
@@ -83,7 +83,7 @@ func speechTests(traces: URL?) {
         "never": ["Bicycle ahead."],
     ], to: traces)
 
-    section("视觉提醒发完之前就过期：最后一包之前停发，ESP32 收不到完整的一句，不会只播半句")
+    section("A visual alert expires before it is fully sent: sending stops before the last packet, so the ESP32 never gets a full clip and never plays half a sentence")
     let late = VoiceRig(phone: false)
     late.renderDelay = 1.0
     startTrip(late)
@@ -91,18 +91,18 @@ func speechTests(traces: URL?) {
     _ = late.center.frame([thing("person", x: 0.5)], capturedAt: 28.6)
     late.run(until: 31)
     let person = late.center.frame([thing("person", x: 0.5)], capturedAt: 29.6)
-    expectEqual(person, "Pedestrian ahead.", "31 秒：行人确认（画面 29.6 秒收齐、处理晚了 1.4 秒，32.6 秒过期）")
+    expectEqual(person, "Pedestrian ahead.", "31 s: pedestrian confirmed (frame complete at 29.6 s, processed 1.4 s late, expires at 32.6 s)")
     late.run(until: 40)
     let personID = late.link.clipsStarted.first { $0.text == "Pedestrian ahead." }?.id ?? 0
-    check(!late.link.fullySent(personID), "合成用了 1 秒，32.6 秒时还在发：最后一包没发")
-    check(late.link.commands.contains { $0["id"] as? Int == Int(personID) && $0["sent"] != nil }, "告诉 ESP32 在哪里截断")
-    check(late.logs.contains { $0.contains("Stopped sending expired speech: Pedestrian ahead.") }, "日志里记下停发")
+    check(!late.link.fullySent(personID), "synthesis took 1 s and sending is not finished at 32.6 s: the last packet is not sent")
+    check(late.link.commands.contains { $0["id"] as? Int == Int(personID) && $0["sent"] != nil }, "tells the ESP32 where the clip was cut")
+    check(late.logs.contains { $0.contains("Stopped sending expired speech: Pedestrian ahead.") }, "the log records that sending stopped")
     late.link.writeTrace("late_visual", expect: [
         "heard": ["Route to Butler Library: 300 meters, about 4 minutes.", "Head north on Broadway."],
         "never": ["Pedestrian ahead."],
     ], to: traces)
 
-    section("iPhone：视觉提醒开口以后才到期，GPS 更新不会把它掐断")
+    section("iPhone: a visual alert that expires after it starts is not cut off by a GPS update")
     let tail = VoiceRig()
     startTrip(tail)
     tail.run(until: 30)
@@ -114,16 +114,16 @@ func speechTests(traces: URL?) {
     _ = tail.center.handle(navMessage("T1", step: 1, now: "Turn left onto Broadway", inM: 100, left: 160))
     tail.run(until: 40)
     let tailSaid = tail.phoneSaid.filter { $0.time >= 30 }
-    expectEqual(tailSaid.map(\.text), ["Turn left onto Broadway.", "Pedestrian ahead."], "转弯说完再说行人（31.68 秒开口，32.0 秒到期）")
-    check(!tail.phoneStopped.contains { $0.text == "Pedestrian ahead." }, "32.3 秒 GPS 更新：已经开口的行人提醒说完")
+    expectEqual(tailSaid.map(\.text), ["Turn left onto Broadway.", "Pedestrian ahead."], "the pedestrian alert follows the turn (starts at 31.68 s, expires at 32.0 s)")
+    check(!tail.phoneStopped.contains { $0.text == "Pedestrian ahead." }, "GPS update at 32.3 s: the pedestrian alert that already started is finished")
 
-    section("场景 4：BLE 在半句时断开再重连；中途换目的地")
+    section("Scenario 4: BLE disconnects in the middle of a sentence and reconnects; the destination changes on the way")
     let net = VoiceRig()
     startTrip(net)
     // The ESP32 playback times for the first two sentences come from firmware replay (esp32_file/tests/test_traces.py).
     net.run(until: 7.85)
     let firstTwo = net.link.clipsStarted.prefix(2).map(\.id)
-    expectEqual(firstTwo.count, 2, "概况和第一步都发出去了")
+    expectEqual(firstTwo.count, 2, "the overview and the first step were both sent")
     for (time, id) in zip([7.85, 9.65], firstTwo) {
         net.run(until: time)
         net.center.board(["t": "speech", "id": Int(id), "state": "done"])
@@ -135,22 +135,22 @@ func speechTests(traces: URL?) {
     net.run(until: 23.0)
     net.reconnect()
     net.run(until: 40)
-    expectEqual(net.sentTexts.filter { $0 == "Turn left onto Broadway." }.count, 2, "断线时没发完的转弯重连后重发")
-    expectEqual(net.sentTexts.filter { $0.hasPrefix("Route to Butler Library") }.count, 1, "ESP32 报告播完的概况不重发")
+    expectEqual(net.sentTexts.filter { $0 == "Turn left onto Broadway." }.count, 2, "the turn that was cut by the disconnect is sent again after reconnecting")
+    expectEqual(net.sentTexts.filter { $0.hasPrefix("Route to Butler Library") }.count, 1, "the overview that the ESP32 reported as played is not sent again")
 
     _ = net.center.handle(navMessage("T1", step: 2, now: "Turn right onto W 116th St", inM: 15, left: 140,
                                        next: "Turn left onto Amsterdam Ave", note: "Take the stairs"))
     net.run(until: 44.5)
     let newTrip = net.center.handle(["t": "dest", "status": "ok", "name": "Low Library", "trip": "T2"])
         + net.center.handle(navMessage("T2", step: 0, now: "Head east on W 116th St", inM: 90, left: 180))
-    expectEqual(newTrip, ["Route to Low Library: 180 meters, about 2 minutes.", "Head east on W 116th St."], "44.5 秒：换目的地")
+    expectEqual(newTrip, ["Route to Low Library: 180 meters, about 2 minutes.", "Head east on W 116th St."], "44.5 s: new destination")
     net.run(until: 70)
     let cancels = net.link.commands.filter { $0["t"] as? String == "speech_cancel" }
-    check(cancels.contains { $0["ids"] != nil }, "已经在 ESP32 上的旧路线语音被取消：\(cancels)")
-    check(cancels.contains { $0["sent"] != nil }, "正在发送的旧路线语音被停发")
+    check(cancels.contains { $0["ids"] != nil }, "old route speech already on the ESP32 is cancelled: \(cancels)")
+    check(cancels.contains { $0["sent"] != nil }, "old route speech being sent is stopped")
     let afterChange = net.link.clipsStarted.map(\.text).drop { $0 != "Route to Low Library: 180 meters, about 2 minutes." }
     expectEqual(Array(afterChange), ["Route to Low Library: 180 meters, about 2 minutes.", "Head east on W 116th St."],
-                "换目的地以后只发新路线的语音")
+                "only speech for the new route is sent after the destination changes")
     net.link.writeTrace("disconnect_destination", expect: [
         "heard": [
             "Route to Butler Library: 300 meters, about 4 minutes.", "Head north on Broadway.",
@@ -162,7 +162,7 @@ func speechTests(traces: URL?) {
         "quiet_after": ["t": 44.5, "texts": ["Turn right onto W 116th St. Take the stairs.", "In 15 meters, turn left onto Amsterdam Ave."]],
     ], to: traces)
 
-    section("iPhone 播放：紧急告警暂停，解除后只重说仍然有效的路线语音")
+    section("iPhone playback: pauses during an emergency, then repeats only route speech that is still valid")
     let phone = VoiceRig()
     startTrip(phone)
     phone.run(until: 30)
@@ -175,19 +175,19 @@ func speechTests(traces: URL?) {
     phone.center.board(["t": "emergency", "on": false])
     phone.run(until: 45)
     let phoneTexts = phone.phoneSaid.filter { $0.time >= 30 }.map(\.text)
-    expectEqual(phoneTexts, ["Turn left onto Broadway.", "Turn left onto Broadway."], "告警打断转弯，解除后重说；视觉提醒不补")
+    expectEqual(phoneTexts, ["Turn left onto Broadway.", "Turn left onto Broadway."], "the emergency interrupts the turn, which is repeated afterwards; the visual alert is not")
 
-    section("过期的语音：在合成、排队时作废就丢掉")
+    section("Expired speech: dropped if it becomes invalid during synthesis or in the queue")
     let stale = VoiceRig(phone: false)
     stale.renderDelay = 1.0
     startTrip(stale)
     stale.run(until: 0.5)
     _ = stale.center.handle(["t": "dest", "status": "ok", "name": "Low Library", "trip": "T2"])
     stale.run(until: 10)
-    expectEqual(stale.sentTexts, [], "旧行程的概况还在合成时就换了目的地：一句也不发")
-    check(stale.logs.contains { $0.contains("Dropped expired speech") }, "日志里记下丢弃")
+    expectEqual(stale.sentTexts, [], "the destination changed while the old overview was being synthesized: nothing from it is sent")
+    check(stale.logs.contains { $0.contains("Dropped expired speech") }, "the log records the drop")
 
-    section("兼容旧固件（没有回 hello v2）：不中途停发、不发取消，新语音照常发")
+    section("Old firmware (no hello v2 reply): never stops a clip midway, sends no cancel, new speech is sent as usual")
     let old = VoiceRig(phone: false)
     old.link.version = 1
     startTrip(old)
@@ -196,10 +196,10 @@ func speechTests(traces: URL?) {
     _ = old.center.handle(navMessage("T2", step: 0, now: "Head east on W 116th St", inM: 90, left: 180))
     old.run(until: 30)
     let oldCommands = old.link.commands.filter { $0["t"] as? String == "speech_cancel" }
-    expectEqual(oldCommands.count, 0, "旧固件不发 speech_cancel")
+    expectEqual(oldCommands.count, 0, "no speech_cancel for old firmware")
     expectEqual(old.sentTexts, ["Route to Butler Library: 300 meters, about 4 minutes.",
                                 "Route to Low Library: 180 meters, about 2 minutes.", "Head east on W 116th St."],
-                "正在发的旧句子发完，排队的旧句子丢掉，新句子照常发")
+                "the old sentence being sent is finished, queued old sentences are dropped, new ones are sent as usual")
     old.link.writeTrace("old_firmware", expect: [
         "firmware_version": 1,
         "heard": ["Route to Butler Library: 300 meters, about 4 minutes.",

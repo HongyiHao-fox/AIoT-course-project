@@ -1,17 +1,10 @@
 import Combine
 import CoreLocation
 import Foundation
-import UIKit
 
 final class Bridge: ObservableObject {
 
     static let shared = Bridge()
-
-    struct LogEntry: Identifiable {
-        let id = UUID()
-        let text: String
-    }
-
 
     static let swapColorBytesKey = "swapColorBytes"
 
@@ -33,27 +26,12 @@ final class Bridge: ObservableObject {
     let ble = BLEManager()
     let location = LocationProvider()
 
-    @Published private(set) var lastGPS = "—"
-    @Published private(set) var heard = "—"
-    @Published private(set) var destination = "—"
     @Published private(set) var instruction = "—"
     @Published private(set) var navStatus = "Not checked yet"
-    @Published private(set) var log: [LogEntry] = []
-
-    @Published private(set) var cameraImage: UIImage?
-    @Published private(set) var obstacles: [Obstacle] = []
-    @Published private(set) var cameraStatus = "No video received from the ESP32 yet"
-
-    // The app starts in Real Mode; Test Mode is only reachable from Settings.
-    enum Mode {
-        case real, test
-    }
-
-    @Published private(set) var mode = Mode.real
 
     // Say Destination button state; nil means enabled, otherwise show the recording progress.
     @Published private(set) var recordingStatus: String?
-    // Real Mode uses these recording stages to provide haptic feedback.
+    // The main screen uses these recording stages to provide haptic feedback.
     static let recordingWaiting = "Waiting for ESP32…"
     static let recordingActive = "Recording…"
     static let recordingReceiving = "Receiving recording…"
@@ -62,10 +40,6 @@ final class Bridge: ObservableObject {
     private var framer = LineFramer()
     private var audio = AudioCollector()
     private var video = VideoFramer()
-    private var framesReceived = 0
-    private var busyDrops = 0
-    private var frameTimes: [Date] = []
-    private var lastDetectMilliseconds: Double?
     private let speech = SpeechEngine()
 
     private let voice = SpeechCenter()
@@ -98,7 +72,6 @@ final class Bridge: ObservableObject {
             self.setRecording(nil)
 
             self.video.reset()
-            self.frameTimes.removeAll()
             if ready {
                 self.framer.reset()
                 if !self.ble.hasSpeaker { self.addLog("ESP32 firmware has no speaker characteristic; speech plays only on the iPhone") }
@@ -110,7 +83,7 @@ final class Bridge: ObservableObject {
         setUpVoice()
         location.onLocation = { [weak self] fix in self?.receivePhoneLocation(fix) }
         location.start()
-        addLog("Real Mode: using only the real ESP32 and real GPS")
+        addLog("Started: using only the real ESP32 and real GPS")
     }
 
     private func setUpVoice() {
@@ -131,7 +104,6 @@ final class Bridge: ObservableObject {
     private func receivePhoneLocation(_ fix: CLLocation) {
         let point = LatLng(lat: fix.coordinate.latitude, lng: fix.coordinate.longitude)
         let accuracy = fix.horizontalAccuracy
-        lastGPS = String(format: "%.6f, %.6f", point.lat, point.lng)
         guard !gpsInFlight, Date().timeIntervalSince(lastGPSUpdate) >= gpsInterval else { return }
         gpsInFlight = true
         lastGPSUpdate = Date()
@@ -187,18 +159,12 @@ final class Bridge: ObservableObject {
 
     // Assemble packets received on the VIDEO characteristic and pass each complete frame to YOLO.
     private func receiveVideo(_ packet: Data) {
-        let droppedBefore = video.dropped
-        let frame = video.append(packet)
-        if video.dropped != droppedBefore { updateVideoStatus() }
-        if let frame { handleFrame(frame) }
+        if let frame = video.append(packet) { handleFrame(frame) }
     }
 
     private func handleFrame(_ frame: VideoFramer.Frame) {
         // Determine visual-alert age from when the frame was fully received.
         let completedAt = ProcessInfo.processInfo.systemUptime
-        framesReceived += 1
-        frameTimes.append(Date())
-        if frameTimes.count > 6 { frameTimes.removeFirst(frameTimes.count - 6) }
         let bigEndian = !UserDefaults.standard.bool(forKey: Self.swapColorBytesKey)
         guard let cgImage = RGB565.image(
             frame.pixels, width: VideoFramer.width, height: VideoFramer.height, bigEndian: bigEndian
@@ -207,45 +173,23 @@ final class Bridge: ObservableObject {
             return
         }
         // Drop this frame if the previous one is still being analyzed, avoiding a growing backlog.
-        guard !detecting else {
-            busyDrops += 1
-            updateVideoStatus()
-            return
-        }
+        guard !detecting else { return }
         detecting = true
         Task {
             defer { detecting = false }
             do {
-                let result = try await detector.detect(cgImage)
-                cameraImage = UIImage(cgImage: cgImage)
-                obstacles = result.obstacles
-                lastDetectMilliseconds = result.milliseconds
-                updateVideoStatus()
-                voice.frame(result.obstacles.map { Sighting(label: $0.label, box: $0.box) }, capturedAt: completedAt)
-                let summary = result.obstacles.prefix(3).map {                 "\($0.name) (\($0.positionName))" }
+                let obstacles = try await detector.detect(cgImage)
+                voice.frame(obstacles.map { Sighting(label: $0.label, box: $0.box) }, capturedAt: completedAt)
+                let summary = obstacles.prefix(3).map { "\($0.name) (\($0.positionName))" }
                     .joined(separator: ", ")
                 if summary != lastObstacleSummary {
                     lastObstacleSummary = summary
                     addLog("Obstacles: \(summary.isEmpty ? "none" : summary)")
                 }
             } catch {
-                cameraStatus = "Detection failed: \(error.localizedDescription)"
-                addLog(cameraStatus)
+                addLog("Detection failed: \(error.localizedDescription)")
             }
         }
-    }
-
-    private func updateVideoStatus() {
-        var parts = ["\(VideoFramer.width)×\(VideoFramer.height)"]
-        if let first = frameTimes.first, let last = frameTimes.last, frameTimes.count > 1 {
-            let fps = Double(frameTimes.count - 1) / max(last.timeIntervalSince(first), 0.001)
-            parts.append(String(format: "%.1f fps", fps))
-        }
-        parts.append("\(framesReceived) frames received")
-        if video.dropped > 0 { parts.append("dropped (missing packets) \(video.dropped)") }
-        if busyDrops > 0 { parts.append("skipped (detector busy) \(busyDrops)") }
-        if let lastDetectMilliseconds { parts.append(String(format: "detection %.0f ms", lastDetectMilliseconds)) }
-        cameraStatus = parts.joined(separator: " · ")
     }
 
     private func finishAudio() {
@@ -281,21 +225,6 @@ final class Bridge: ObservableObject {
     }
 
     // MARK: - UI actions
-
-    /// Switch between Real Mode (the default) and Test Mode. Switching to the current mode does nothing.
-    func enter(_ newMode: Mode) {
-        guard mode != newMode else { return }
-        mode = newMode
-        switch newMode {
-        case .real:
-            // Real Mode does not accept simulated locations.
-            location.allowSimulated = false
-            addLog("Back to Real Mode: using only the real ESP32 and real GPS")
-        case .test:
-            location.allowSimulated = true
-            addLog("Entered Test Mode")
-        }
-    }
 
     /// End navigation, clear the route, and remove queued or in-flight speech.
     func endNavigation() {
@@ -347,13 +276,6 @@ final class Bridge: ObservableObject {
         }
     }
 
-    /// Enter a destination directly without recording on the ESP32 (for testing).
-    func sendTestDestination(_ text: String) {
-        guard mode == .test else { return }
-        addLog("Test destination: \(text)")
-        navigateLocally { try await $0.setDestination(heard: text) }
-    }
-
     /// Navigation status checks whether a Google key is configured; actual availability is known after the first request.
     func checkNavigation() {
         let key = UserDefaults.standard.string(forKey: Self.googleKeyKey) ?? ""
@@ -385,19 +307,6 @@ final class Bridge: ObservableObject {
         }
     }
 
-    // MARK: - Route speech
-
-    /// Speak text in Test Mode.
-    func speak(_ text: String) {
-        voice.sayTest(text)
-    }
-
-    // Speaker test in Test Mode: played only by the ESP32 speaker, never on the iPhone.
-    func speakOnESP32(_ text: String) {
-        addLog("Speaker test: \(text)")
-        voice.sayOnDeviceOnly(text)
-    }
-
     private func logSpeechEvent(_ message: [String: Any]) {
         guard let id = (message["id"] as? NSNumber)?.uint16Value, let state = message["state"] as? String else { return }
         let text = voice.device.text(for: id) ?? "#\(id)"
@@ -419,10 +328,9 @@ final class Bridge: ObservableObject {
         let statusText = Self.statusText[status] ?? status
         switch reply["t"] as? String {
         case "heard":
-            heard = reply["text"] as? String ?? ""
-            addLog("Heard: \(heard)")
+            addLog("Heard: \(reply["text"] as? String ?? "")")
         case "dest":
-            destination = status == "ok" ? (reply["name"] as? String ?? "") : statusText
+            let destination = status == "ok" ? (reply["name"] as? String ?? "") : statusText
             addLog("Destination: \(destination)")
         case "nav":
             switch status {
@@ -438,7 +346,6 @@ final class Bridge: ObservableObject {
                 instruction = "Arrived at \(reply["name"] as? String ?? "")"
             case "ended":
                 instruction = statusText
-                destination = "—"
             default:
                 instruction = statusText
             }
@@ -453,9 +360,6 @@ final class Bridge: ObservableObject {
     }
 
     func addLog(_ text: String) {
-        let time = Date().formatted(date: .omitted, time: .standard)
-        log.append(LogEntry(text: "\(time)  \(text)"))
-        if log.count > 50 { log.removeFirst(log.count - 50) }
-        print("[NavAid] \(text)")          // Also visible in the Xcode console.
+        print("[NavAid] \(text)")          // Visible in the Xcode console.
     }
 }

@@ -20,7 +20,7 @@ def main():
         if TARGET.exists():
             shutil.rmtree(TARGET)
         shutil.move(str(exported.resolve()), TARGET)
-    print(f"已导出 {TARGET}，在 Xcode 里重新编译 App 即可")
+    print(f"Exported {TARGET}. Rebuild the app in Xcode to use it")
 
 
 if __name__ == "__main__":

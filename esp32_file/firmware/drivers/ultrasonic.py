@@ -19,7 +19,7 @@ def open_sensors(pin_pairs=PIN_PAIRS):
 def read_distance_cm(trig, echo):
     """Return (distance in cm, None) or (None, reason); wait at least 65 ms between triggers."""
     if echo.value():
-        return None, "触发前 ECHO 已为高电平"
+        return None, "ECHO was already high before the trigger"
     try:
         trig.on()
         time.sleep_us(10)
@@ -28,10 +28,10 @@ def read_distance_cm(trig, echo):
 
     pulse_us = time_pulse_us(echo, 1, 30000)
     if pulse_us == -2:
-        return None, "超时，未收到回波"
+        return None, "timeout, no echo received"
     if pulse_us == -1:
-        return None, "超时，ECHO 持续高电平"
+        return None, "timeout, ECHO stayed high"
     distance = pulse_us / 58.0
     if not 2 <= distance <= 400:
-        return None, "超出 2–400 cm 量程"
+        return None, "outside the 2–400 cm range"
     return round(distance, 1), None

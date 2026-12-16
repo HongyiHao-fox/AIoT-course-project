@@ -72,7 +72,7 @@ class Output:
         self.last = self.clock.now
 
     def write(self, block):
-        assert self.played is None, "deinit 以后还在写"
+        assert self.played is None, "write after deinit"
         self._drain()
         overflow = self.buffered + len(block) - speaker.I2S_BUFFER_SIZE
         if overflow > 0:

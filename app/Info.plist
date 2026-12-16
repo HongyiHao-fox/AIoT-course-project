@@ -3,9 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Uses Bluetooth to connect to the navigation device (ESP32), receive GPS and audio recordings, and send navigation instructions back to it.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>In Test Mode, uses the iPhone camera to detect obstacles ahead, such as pedestrians and vehicles, in real time.</string>
+	<string>Uses Bluetooth to connect to the navigation device (ESP32), receive audio recordings, camera images and sensor alerts, and send navigation instructions back to it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Recognizes speech (in English) recorded by the navigation device as a destination. Runs offline on the phone when supported.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

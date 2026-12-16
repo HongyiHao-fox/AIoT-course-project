@@ -16,7 +16,7 @@ from risk.physics_features import calculate_physics
 from risk.rules import classify_scene
 
 CHECKPOINT = HERE / "model.pth"
-CLASSES = {-1: "未知", 0: "轻微", 1: "中等", 2: "紧急"}
+CLASSES = {-1: "unknown", 0: "minor", 1: "moderate", 2: "emergency"}
 
 
 def encode(target):

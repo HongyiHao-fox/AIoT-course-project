@@ -23,7 +23,7 @@ class _I2S:
     TX = RX = MONO = STEREO = 0
 
     def __init__(self, *args, **kwargs):
-        raise OSError("测试里要先替换 drivers.speaker._open_output")
+        raise OSError("Tests must replace drivers.speaker._open_output first")
 
 
 _machine = types.ModuleType("machine")
